@@ -1,6 +1,6 @@
 // The Agents page: bin/island-agents output -> ordered rows, labels, and the
 // commands that focus a session's terminal. ES5, no Qt types; node tests load
-// it with require(). Approve/deny is not here (needs a hook socket).
+// it with require().
 
 var ORDER = { needs: 0, working: 1, done: 2, idle: 3, unknown: 4 }
 var LABEL = { needs: "needs you", done: "done", working: "working", idle: "idle" }
@@ -102,8 +102,11 @@ function _terminal(t) {
   return /^[A-Za-z0-9_.:\/@][A-Za-z0-9_.:\/@-]*$/.test(s) ? s : ""
 }
 
-// -> [{ key, source, app, title, where, status, statusLabel, terminal, address, focusable }]
-function rows(data) {
+// -> [{ key, source, app, title, where, status, statusLabel, terminal, address, focusable, steps }]
+// `steps` is the helper's raw step list (untrusted: Steps.lines() redacts it for
+// display); it is [] when opts.steps === false (the Steps setting is off).
+function rows(data, opts) {
+  var withSteps = !(opts && opts.steps === false)
   var list = data && Array.isArray(data.sessions) ? data.sessions : []
   var out = []
   for (var i = 0; i < list.length; i++) {
@@ -115,7 +118,8 @@ function rows(data) {
     out.push({
       key: String(x.id), source: String(x.source || ""), app: appName(x.app), appKey: appKey(x.app), host: hostOf(x.where), title: String(x.name || ""),
       where: String(x.where || ""), status: st, statusLabel: x.status === "unknown" ? "status unknown" : LABEL[st], terminal: terminal,
-      address: address, focusable: address !== "" || terminal !== "", idx: i
+      address: address, focusable: address !== "" || terminal !== "", idx: i,
+      steps: withSteps && Array.isArray(x.steps) ? x.steps : []
     })
   }
   out.sort(function (a, b) {
@@ -159,6 +163,14 @@ function pills(list) {
   return out
 }
 
+// Whether steps can appear while the page is open: Steps is on and a Claude
+// session (the only source with steps) is listed.
+function mayShowSteps(list, stepsOn) {
+  if (stepsOn !== true) return false
+  for (var i = 0; i < (list || []).length; i++) if (list[i].source === "claude" || (list[i].steps || []).length > 0) return true
+  return false
+}
+
 // A tile's one-letter fallback badge.
 function initial(app) { return appName(app).charAt(0).toUpperCase() }
 
@@ -176,6 +188,7 @@ function focusCommands(row) {
 }
 
 if (typeof module !== "undefined") module.exports = {
+  mayShowSteps: mayShowSteps,
   attentionStep: attentionStep,
   normStatus: normStatus, appName: appName, appKey: appKey, iconNames: iconNames, assetCandidates: assetCandidates, isLight: isLight, hostOf: hostOf, rows: rows,
   countsText: countsText, tiles: tiles, pills: pills, initial: initial, focusCommands: focusCommands
