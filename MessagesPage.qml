@@ -1,4 +1,5 @@
 import QtQuick 6.11
+import "Layout.js" as Layout
 
 // Messages: Blip's unread chats as two columns of soft tiles. Each tile is an
 // avatar, the chat label and its unread badge. A summary pill and Open Blip sit
@@ -13,23 +14,25 @@ Item {
 
   readonly property var rows: page.island ? page.island.messages.rows : []
   readonly property int unread: page.island ? page.island.messages.unread : 0
-  readonly property int cols: 2
+  readonly property int cols: Layout.messages.cols
   readonly property int maxList: 6
-  readonly property int gap: 10
-  readonly property int rowH: 30
-  readonly property int tileH: 56
-  readonly property int emptyH: 138
+  readonly property int sectionGap: Layout.messages.sectionGap
+  readonly property int colGap: Layout.messages.colGap
+  readonly property int rowGap: Layout.messages.rowGap
+  readonly property int rowH: Layout.messages.headH
+  readonly property int tileH: Layout.messages.tileH
+  readonly property int emptyH: Layout.messages.emptyH
 
   function count() { return Math.min(page.maxList, page.rows.length) }
   function heightFor(n) {
-    if (n <= 0) return page.rowH + page.gap + page.emptyH
+    if (n <= 0) return page.rowH + page.sectionGap + page.emptyH
     var r = Math.ceil(n / page.cols)
-    return page.rowH + page.gap + r * page.tileH + (r - 1) * page.gap
+    return page.rowH + page.sectionGap + Layout.stackHeight(r, page.tileH, page.rowGap)
   }
 
   Column {
     width: parent.width
-    spacing: page.gap
+    spacing: page.sectionGap
 
     Item {
       width: parent.width
@@ -39,9 +42,9 @@ Item {
         visible: page.unread > 0
         anchors.left: parent.left
         anchors.verticalCenter: parent.verticalCenter
-        width: summaryRow.implicitWidth + 22
-        height: 24
-        radius: 12
+        width: summaryRow.implicitWidth + Layout.messages.summaryPad * 2
+        height: Layout.messages.summaryH
+        radius: Layout.messages.summaryH / 2
         color: Qt.rgba(1, 1, 1, 0.08)
 
         Row {
@@ -68,7 +71,8 @@ Item {
         id: openBlip
         anchors.right: parent.right
         anchors.verticalCenter: parent.verticalCenter
-        width: 94; height: 28; radius: 14
+        width: Layout.messages.actionW; height: Layout.messages.actionH
+        radius: Layout.messages.actionH / 2
         fillColor: "white"
         hoverColor: "#e9e9e9"
         pressColor: "#d4d4d4"
@@ -88,10 +92,10 @@ Item {
       id: grid
       width: parent.width
       columns: page.cols
-      columnSpacing: page.gap
-      rowSpacing: page.gap
+      columnSpacing: page.colGap
+      rowSpacing: page.rowGap
       visible: page.rows.length > 0
-      readonly property int tileW: Math.floor((width - page.gap * (page.cols - 1)) / page.cols)
+      readonly property real tileW: Layout.evenColumnWidth(width, page.cols, page.colGap)
 
       Repeater {
         model: page.rows.slice(0, Math.max(0, page.maxRows))
@@ -111,9 +115,10 @@ Item {
 
           Rectangle {
             id: avatar
-            x: 12
+            x: Layout.messages.tilePad
             anchors.verticalCenter: parent.verticalCenter
-            width: 34; height: 34; radius: 17
+            width: Layout.messages.avatar; height: Layout.messages.avatar
+            radius: Layout.messages.avatar / 2
             color: Qt.rgba(1, 1, 1, 0.14)
 
             Face {
@@ -136,9 +141,9 @@ Item {
 
           Face {
             anchors.left: avatar.right
-            anchors.leftMargin: 10
+            anchors.leftMargin: Layout.messages.avatarGap
             anchors.right: badge.left
-            anchors.rightMargin: 8
+            anchors.rightMargin: Layout.messages.avatarGap
             anchors.verticalCenter: parent.verticalCenter
             text: tile.modelData.label
             color: "white"
@@ -152,10 +157,11 @@ Item {
             id: badge
             visible: badgeLabel.text !== ""
             anchors.right: parent.right
-            anchors.rightMargin: 12
+            anchors.rightMargin: Layout.messages.tilePad
             anchors.verticalCenter: parent.verticalCenter
-            width: Math.max(24, badgeLabel.implicitWidth + 14)
-            height: 21; radius: 10.5
+            width: Math.max(Layout.messages.badgeMinW,
+              badgeLabel.implicitWidth + Layout.messages.badgePad)
+            height: Layout.messages.badgeH; radius: Layout.messages.badgeH / 2
             color: tile.muted ? "transparent" : Qt.rgba(1, 1, 1, 0.16)
             border.width: tile.muted ? 1 : 0
             border.color: Qt.rgba(1, 1, 1, 0.36)

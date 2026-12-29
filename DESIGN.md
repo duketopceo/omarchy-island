@@ -95,21 +95,27 @@ the capsule floor.
   monospace face.
 - Text uses the theme popup text colour or white on black.
 
-## Spacing and controls (`Tokens.js`, `Card.qml`, `HomeView.qml`, `SettingsPage.qml`)
+## Spacing and controls (`Layout.js`, `Card.qml`, `HomeView.qml`, `MessagesPage.qml`, `ShelfPage.qml`)
 
-- Base spacing is 4 px.
-- Utility header: 24 px left/right inset; a 28 px tall chip row starts 8 px
-  below the notch band. Left chips are Home, Messages, Shelf; Settings is a
-  32 px icon button on the right. Labeled chips are pill-shaped and at least
-  66 px wide.
-- Utility content uses 24 px horizontal breathing room as provided by each
-  page. Bottom padding is 12 px.
-- Home: 26 px side padding; header shortcuts sit in the notch band. The
-  player art is 112 x 112, radius 18. Quick tiles are rounded 40 px controls
-  in a 2 x 2 grid. The calendar column is 215 px wide.
-- Calendar week cells are 24 px. Event rows are 30 px high with a 3 x 24 px
-  tint bar and zero column spacing. Three rows fit without clipping; longer
-  days scroll in a flickable with pointer motion.
+- `Layout.js` defines the shared 4 px grid; view geometry reads from it.
+- Utility frame: 24 px side and header padding, 28 px chip row starting at
+  y 40, and 8 px bottom padding. Content begins at y 72. Tabs use 4 px gaps;
+  labeled tabs are at least 64 px wide with 24 px horizontal padding.
+- Home: 24 px side padding. Header shortcuts sit in a 32 x 28 px action row
+  with 4 px gaps. The left column is 432 px wide: 112 x 112 player art,
+  16 px art gap, and a 304 px track stack. Idle quick tiles are 44 px high
+  in a 2 x 2 grid with 8 px gaps.
+- Calendar column is 216 px wide: 48 px month and 168 px week strip
+  (seven 24 px cells), then a divider and event rows 32 px high with an
+  8 px row gap and a 3 x 24 px tint bar. Three rows fit exactly in 144 px;
+  longer days scroll in a flickable.
+- Messages uses two equal 290 px columns with 12 px column and row gaps,
+  56 px tiles, 36 px avatars, and a 24 px summary bar. Open Blip is a
+  96 x 28 px action.
+- Shelf rows are 56 px high with 8 px gaps and 12 px inset. Actions are
+  28 px high with 10 px padding and 8 px gaps. A 12 px gutter holds the
+  4 px scrollbar. The empty state fills 144 px.
+- Utility pages share 24 px side padding and 8 px bottom padding.
 - Settings rows are 28 px controls in a compact grid. Toggles use the accent
   when on. Delay fields step by 50 ms. Pointer wheel scroll is 56 px per step,
   clamped to content.
@@ -175,7 +181,7 @@ fixed 224 px body height. Neither changes while that surface remains open.
 
 ### Calendar
 
-- 215 px right column. Header shows short month and year. Week strip is Sunday
+- 216 px right column. Header shows short month and year. Week strip is Sunday
   through Saturday. Today is accent blue; the selected day has a filled blue
   circle.
 - Clicking a day selects it. `eventsForDay` filters the eight-day poll to that

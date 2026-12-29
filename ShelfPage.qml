@@ -1,5 +1,6 @@
 import QtQuick 6.11
 import "Presentation.js" as Presentation
+import "Layout.js" as Layout
 
 // Shelf: the files dropped on the pill, newest first. Four rows show at once
 // and the rest scroll inside the card's fixed height. Each row is the file name
@@ -12,9 +13,9 @@ Item {
   property int maxRows: 0
 
   readonly property int cap: 4
-  readonly property int rowH: 56
-  readonly property int gap: 8
-  readonly property int emptyH: 138
+  readonly property int rowH: Layout.shelf.rowH
+  readonly property int gap: Layout.shelf.gap
+  readonly property int emptyH: Layout.shelf.emptyH
   readonly property var rows: page.island ? page.island.shelfRows : []
 
   function count() { return Presentation.reservedRows(page.rows.length, page.cap) }
@@ -31,8 +32,8 @@ Item {
     id: action
     property string label: ""
     property bool danger: false
-    width: actionLabel.implicitWidth + 18
-    height: 26
+    width: actionLabel.implicitWidth + Layout.shelf.actionPad * 2
+    height: Layout.shelf.actionH
     radius: 8
     fillColor: action.danger ? Qt.rgba(1, 0.27, 0.23, 0.13) : Qt.rgba(1, 1, 1, 0.08)
     hoverColor: action.danger ? Qt.rgba(1, 0.27, 0.23, 0.22) : Qt.rgba(1, 1, 1, 0.14)
@@ -69,7 +70,7 @@ Item {
 
     Column {
       id: list
-      width: flick.width - (page.maxScroll > 0 ? 10 : 0)
+      width: flick.width - (page.maxScroll > 0 ? Layout.shelf.scrollGutter : 0)
       spacing: page.gap
 
       Repeater {
@@ -85,11 +86,11 @@ Item {
 
           Column {
             anchors.left: parent.left
-            anchors.leftMargin: 12
+            anchors.leftMargin: Layout.shelf.pad
             anchors.right: actions.left
-            anchors.rightMargin: 10
+            anchors.rightMargin: Layout.shelf.pad
             anchors.verticalCenter: parent.verticalCenter
-            spacing: 2
+            spacing: 4
 
             Face {
               width: parent.width
@@ -114,9 +115,9 @@ Item {
           Row {
             id: actions
             anchors.right: parent.right
-            anchors.rightMargin: 10
+            anchors.rightMargin: Layout.shelf.pad
             anchors.verticalCenter: parent.verticalCenter
-            spacing: 6
+            spacing: Layout.shelf.actionGap
 
             ActionButton {
               label: "Open"
@@ -144,8 +145,8 @@ Item {
   Rectangle {
     visible: flick.visible && page.maxScroll > 0
     anchors.right: parent.right
-    width: 4
-    radius: 2
+    width: Layout.shelf.scrollW
+    radius: Layout.shelf.scrollW / 2
     height: Math.round(flick.height * flick.height / Math.max(1, flick.contentHeight))
     y: page.maxScroll > 0 ? Math.round((flick.height - height) * flick.contentY / page.maxScroll) : 0
     color: Qt.rgba(1, 1, 1, 0.28)

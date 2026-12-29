@@ -17,3 +17,51 @@ test('Home expanded surface is 720 wide with the compact band plus its body', ()
   const utility = Notch.expanded(g, 'utility', { screenWidth: 1728, height: 500 })
   assert.deepEqual(utility, { width: 640, height: 380, top: 24, bottom: 36 })
 })
+
+const Layout = require('../Layout.js')
+
+test('Home sits on one 4 px grid with exact column and band edges', () => {
+  const cols = Layout.homeColumns(Layout.home.width)
+  assert.equal(Layout.home.width % Layout.base, 0)
+  assert.equal(cols.mainX, Layout.home.pad)
+  assert.equal(cols.mainW, 432)
+  assert.equal(cols.calendarX, 480)
+  assert.equal(cols.calendarW, 216)
+  assert.equal(cols.calendarX + cols.calendarW + Layout.home.pad, Layout.home.width)
+  assert.equal(cols.calendarX - (cols.mainX + cols.mainW), Layout.home.colGap)
+  assert.equal(Layout.home.headerY + Layout.home.headerH + 4, Layout.home.bodyY)
+  assert.equal(Layout.home.bodyY + Layout.home.bodyH + Layout.home.bottomPad, 224)
+})
+
+test('Home calendar and idle panel fill the same body height on grid', () => {
+  const h = Layout.home
+  assert.equal(h.eventsY + Layout.stackHeight(3, h.eventH, 0), h.bodyH)
+  assert.equal(h.calMonthW + h.weekCellW * 7, h.calW)
+  assert.equal(h.idleGridY + Layout.stackHeight(2, h.tileH, h.tileGap), h.bodyH)
+  assert.equal(h.artY * 2 + h.art, h.bodyH)
+  assert.equal(h.playerControlsY + 32, h.art)
+  assert.equal(Layout.homeColumns(h.width).mainW - (h.art + h.artGap), 304)
+  assert.equal((Layout.homeColumns(h.width).mainW - h.tileGap) / 2, 212)
+})
+
+test('Messages uses the utility inset and exact two-column rhythm', () => {
+  const w = 640
+  const inner = w - Layout.utility.pad * 2
+  assert.equal(inner, 592)
+  assert.equal(Layout.evenColumnWidth(inner, Layout.messages.cols, Layout.messages.colGap), 290)
+  assert.equal(Layout.messages.headH + Layout.messages.sectionGap
+    + Layout.stackHeight(3, Layout.messages.tileH, Layout.messages.rowGap), 224)
+  assert.equal(Layout.messages.tilePad + Layout.messages.avatar
+    + Layout.messages.avatarGap + Layout.messages.avatarGap, 72)
+})
+
+test('Shelf uses the same inset, control height and scroll gutter', () => {
+  const inner = 640 - Layout.utility.pad * 2
+  assert.equal(Layout.utility.headerH, 72)
+  assert.equal(Layout.utility.bottomPad, 8)
+  assert.equal(inner - Layout.shelf.scrollGutter, 580)
+  assert.equal(Layout.shelf.rowH, 56)
+  assert.equal(Layout.shelf.actionH, Layout.utility.pad + 4)
+  assert.equal(Layout.stackHeight(4, Layout.shelf.rowH, Layout.shelf.gap), 248)
+  assert.equal(Layout.shelf.emptyH, Layout.messages.emptyH)
+})

@@ -44,6 +44,7 @@ Backups live outside the plugin directory:
   32 px compact height, so the card includes the inert camera band above its
   content.
 - **Utility pages** are 640 px wide and 190–420 px tall, sized to content.
+  Messages and Shelf use the shared 4 px grid from `Layout.js`.
 - **Timer setup** is 362 x 167, running Timer 372 x 92, and screen recording
   332 x 92 on the built-in panel. Each stays clamped to the screen width.
 - The compact body, alerts and card share one spring-driven outline.
@@ -84,7 +85,7 @@ open surface and has three regions under the notch band.
 
 ### Right: calendar
 
-- 215 px column showing the selected month and year, a Sunday–Saturday week
+- 216 px column showing the selected month and year, a Sunday–Saturday week
   strip with today in accent blue, and the selected day in a filled blue circle.
 - Clicking a day selects it and lists that day's events. Event rows use the
   media tint for the leading bar and show the real title and time. All-day

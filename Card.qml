@@ -1,6 +1,7 @@
 import QtQuick 6.11
 import qs.Commons as Commons
 import "Pages.js" as Pages
+import "Layout.js" as Layout
 
 // The expanded card, routed by surface:
 // - home           -> HomeView (Boring-style wide player, calendar, shortcuts)
@@ -33,9 +34,9 @@ Item {
   signal act(string id, string action, real value)
 
   readonly property int headerH: (card.band > 0 ? card.band : 32) + 40
-  readonly property int headerX: 24
-  readonly property int sidePad: 30
-  readonly property int bottomPad: 12
+  readonly property int headerX: Layout.utility.pad
+  readonly property int sidePad: Layout.utility.pad
+  readonly property int bottomPad: Layout.utility.bottomPad
   readonly property int tabHeight: 28
   readonly property int homeMinH: 190
   readonly property bool utilitySurface: card.surface === "utility"
@@ -99,7 +100,7 @@ Item {
       x: card.headerX
       y: card.band + 8
       height: card.tabHeight
-      spacing: 6
+      spacing: 4
 
       Repeater {
         model: card.leftTabs
@@ -108,7 +109,7 @@ Item {
           id: tab
           required property string modelData
           readonly property bool lit: card.page === tab.modelData
-          width: Math.max(66, tabLabel.implicitWidth + 30)
+          width: Math.max(64, tabLabel.implicitWidth + 24)
           height: card.tabHeight
           radius: height / 2
           fillColor: tab.lit ? Qt.rgba(1, 1, 1, 0.14) : "transparent"

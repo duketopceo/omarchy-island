@@ -1,6 +1,7 @@
 import QtQuick 6.11
 import "Calendar.js" as Calendar
 import "Media.js" as Media
+import "Layout.js" as Layout
 
 // Boring Notch's wide Home, rebuilt for Omarchy: header shortcuts, the real
 // player (or real quick actions when idle), and a calendar column whose week
@@ -20,13 +21,17 @@ Item {
   signal act(string id, string action, real value)
   signal openPage(string id)
 
-  readonly property real pad: 26
+  readonly property real pad: Layout.home.pad
   readonly property real headerY: view.notchHeight + 8
-  readonly property real bodyY: view.notchHeight + 42
-  readonly property real bodyBottom: view.height - 12
-  readonly property real calW: 215
-  readonly property real calX: view.width - view.pad - view.calW
-  readonly property real musicW: Math.max(0, view.calX - 16 - view.pad)
+  readonly property real bodyY: view.notchHeight + 40
+  readonly property real bodyBottom: view.height - Layout.home.bottomPad
+  readonly property var columns: Layout.homeColumns(view.width)
+  readonly property real calW: Layout.home.calW
+  readonly property real calX: view.columns.calendarX
+  readonly property real musicW: Math.max(0, view.columns.mainW)
+  readonly property real actionSize: Layout.home.actionSize
+  readonly property real actionH: Layout.home.actionH
+  readonly property real actionGap: Layout.home.actionGap
 
   readonly property bool hasMedia: view.activity !== null
   readonly property bool playing: view.hasMedia && view.activity.playing === true
@@ -105,10 +110,10 @@ Item {
     Row {
       x: 0
       y: 0
-      spacing: 6
+      spacing: view.actionGap
 
       DnButton {
-        width: 34; height: 28; radius: 9
+        width: view.actionSize; height: view.actionH; radius: 8
         fillColor: Qt.rgba(1, 1, 1, 0.14)
         hoverColor: Qt.rgba(1, 1, 1, 0.19)
         pressColor: Qt.rgba(1, 1, 1, 0.24)
@@ -120,7 +125,7 @@ Item {
       }
       DnButton {
         visible: view.shelfOk
-        width: 34; height: 28; radius: 9
+        width: view.actionSize; height: view.actionH; radius: 8
         onClicked: view.openPage("shelf")
         NotchIcon {
           anchors.centerIn: parent
@@ -130,7 +135,7 @@ Item {
       }
       DnButton {
         visible: view.messagesOk
-        width: 34; height: 28; radius: 9
+        width: view.actionSize; height: view.actionH; radius: 8
         onClicked: view.openPage("messages")
         NotchIcon {
           anchors.centerIn: parent
@@ -161,10 +166,10 @@ Item {
     Row {
       anchors.right: parent.right
       anchors.verticalCenter: parent.verticalCenter
-      spacing: 4
+      spacing: view.actionGap
 
       DnButton {
-        width: 30; height: 28; radius: 8
+        width: view.actionSize; height: view.actionH; radius: 8
         onClicked: view.openPage("timer")
         NotchIcon {
           anchors.centerIn: parent
@@ -173,7 +178,7 @@ Item {
         }
       }
       DnButton {
-        width: 30; height: 28; radius: 8
+        width: view.actionSize; height: view.actionH; radius: 8
         enabled: view.canRecord || view.rec
         onClicked: {
           if (view.rec) view.openPage("recording")
@@ -192,7 +197,7 @@ Item {
         }
       }
       DnButton {
-        width: 30; height: 28; radius: 8
+        width: view.actionSize; height: view.actionH; radius: 8
         onClicked: view.openPage("settings")
         NotchIcon {
           anchors.centerIn: parent
@@ -203,8 +208,8 @@ Item {
       Item {
         id: battery
         visible: view.batteryOk
-        width: 8 + batteryPct.implicitWidth + 5 + 26
-        height: 28
+        width: batteryPct.implicitWidth + 6 + 28
+        height: view.actionH
 
         Face {
           id: batteryPct
@@ -219,7 +224,7 @@ Item {
         Rectangle {
           id: batteryShell
           anchors.left: batteryPct.right
-          anchors.leftMargin: 5
+          anchors.leftMargin: 6
           anchors.verticalCenter: parent.verticalCenter
           width: 24; height: 12; radius: 3.5
           color: "transparent"
@@ -261,8 +266,8 @@ Item {
 
       ArtImage {
         id: art
-        x: 0; y: 0
-        width: 112; height: 112
+        x: 0; y: Layout.home.artY
+        width: Layout.home.art; height: Layout.home.art
         radius: 18
         source: view.hasMedia ? String(view.activity.art || "") : ""
         ink: Qt.rgba(1, 1, 1, 0.92)
@@ -275,14 +280,14 @@ Item {
 
       Item {
         id: trackInfo
-        x: 128
-        y: 0
-        width: Math.max(0, musicPanel.width - 128)
-        height: 112
+        x: Layout.home.art + Layout.home.artGap
+        y: Layout.home.artY
+        width: Math.max(0, musicPanel.width - Layout.home.art - Layout.home.artGap)
+        height: Layout.home.art
 
         Face {
-          x: 0; y: 0
-          width: parent.width; height: 21
+          x: 0; y: Layout.home.playerTitleY
+          width: parent.width; height: Layout.home.playerTitleH
           text: view.titleText
           color: "white"
           font.pixelSize: 17
@@ -292,8 +297,8 @@ Item {
           maximumLineCount: 1
         }
         Face {
-          x: 0; y: 22
-          width: parent.width; height: 18
+          x: 0; y: Layout.home.playerArtistY
+          width: parent.width; height: Layout.home.playerArtistH
           text: view.artistText
           visible: text !== ""
           color: view.tint
@@ -304,8 +309,8 @@ Item {
           maximumLineCount: 1
         }
         Face {
-          x: 0; y: 40
-          width: parent.width; height: 15
+          x: 0; y: Layout.home.playerIdentityY
+          width: parent.width; height: Layout.home.playerIdentityH
           text: view.identityText
           visible: text !== ""
           color: "white"
@@ -319,7 +324,7 @@ Item {
 
         Item {
           id: progressRow
-          x: 0; y: 58
+          x: 0; y: Layout.home.playerProgressY
           width: parent.width; height: 16
 
           Face {
@@ -386,7 +391,7 @@ Item {
 
         Row {
           anchors.horizontalCenter: parent.horizontalCenter
-          y: 77
+          y: Layout.home.playerControlsY
           spacing: 6
 
           DnButton {
@@ -425,7 +430,7 @@ Item {
         }
         DnButton {
           anchors.right: parent.right
-          y: 77
+          y: Layout.home.playerControlsY
           width: 32; height: 32; radius: 16
           enabled: view.hasMedia
           hoverColor: Qt.rgba(1, 1, 1, 0.10)
@@ -446,14 +451,14 @@ Item {
       visible: !view.hasMedia
 
       Face {
-        x: 0; y: 0
+        x: 0; y: Layout.home.playerTitleY
         text: "Nothing playing"
         color: "white"
         font.pixelSize: 15
         font.weight: Font.DemiBold
       }
       Face {
-        x: 0; y: 21
+        x: 0; y: Layout.home.playerArtistY
         text: "Quick actions"
         color: Qt.rgba(1, 1, 1, 0.48)
         font.pixelSize: 11
@@ -461,16 +466,18 @@ Item {
       }
 
       Grid {
+        id: quickGrid
         x: 0
-        y: 45
+        y: Layout.home.idleGridY
         columns: 2
-        columnSpacing: 8
-        rowSpacing: 8
+        columnSpacing: Layout.home.tileGap
+        rowSpacing: Layout.home.tileGap
         width: musicPanel.width
+        readonly property real tileW: (musicPanel.width - Layout.home.tileGap) / 2
 
         DnButton {
-          width: (musicPanel.width - 8) / 2
-          height: 40; radius: 12
+          width: quickGrid.tileW
+          height: Layout.home.tileH; radius: 12
           fillColor: Qt.rgba(1, 1, 1, 0.07)
           hoverColor: Qt.rgba(1, 1, 1, 0.14)
           pressColor: Qt.rgba(1, 1, 1, 0.20)
@@ -483,8 +490,8 @@ Item {
           }
         }
         DnButton {
-          width: (musicPanel.width - 8) / 2
-          height: 40; radius: 12
+          width: quickGrid.tileW
+          height: Layout.home.tileH; radius: 12
           enabled: view.rec || view.canRecord
           fillColor: Qt.rgba(1, 1, 1, 0.07)
           hoverColor: Qt.rgba(1, 1, 1, 0.14)
@@ -509,8 +516,8 @@ Item {
           }
         }
         DnButton {
-          width: (musicPanel.width - 8) / 2
-          height: 40; radius: 12
+          width: quickGrid.tileW
+          height: Layout.home.tileH; radius: 12
           enabled: view.messagesOk
           fillColor: Qt.rgba(1, 1, 1, 0.07)
           hoverColor: Qt.rgba(1, 1, 1, 0.14)
@@ -527,8 +534,8 @@ Item {
           }
         }
         DnButton {
-          width: (musicPanel.width - 8) / 2
-          height: 40; radius: 12
+          width: quickGrid.tileW
+          height: Layout.home.tileH; radius: 12
           enabled: view.shelfOk
           fillColor: Qt.rgba(1, 1, 1, 0.07)
           hoverColor: Qt.rgba(1, 1, 1, 0.14)
@@ -556,16 +563,16 @@ Item {
 
     Item {
       x: 0; y: 0
-      width: 44; height: 40
+      width: Layout.home.calMonthW; height: Layout.home.calHeaderH
       Face {
-        x: 0; y: 1
+        x: 0; y: 0
         text: Calendar.monthShort(view.selectedDay)
         color: "white"
         font.pixelSize: 18
         font.weight: Font.DemiBold
       }
       Face {
-        x: 0; y: 22
+        x: 0; y: 24
         text: Calendar.year(view.selectedDay)
         color: Qt.rgba(1, 1, 1, 0.62)
         font.pixelSize: 13
@@ -575,8 +582,8 @@ Item {
 
     Row {
       id: weekRow
-      x: 47; y: 0
-      width: 168; height: 40
+      x: Layout.home.calMonthW; y: 0
+      width: Layout.home.weekCellW * 7; height: Layout.home.calHeaderH
       spacing: 0
       Repeater {
         model: view.weekDays
@@ -584,7 +591,7 @@ Item {
           id: dayCell
           required property var modelData
           readonly property bool selected: view.selectedDay === modelData.start
-          width: 24; height: 40; radius: 10
+          width: Layout.home.weekCellW; height: Layout.home.calHeaderH; radius: 10
           fillColor: "transparent"
           hoverColor: Qt.rgba(1, 1, 1, 0.08)
           pressColor: Qt.rgba(1, 1, 1, 0.14)
@@ -618,16 +625,16 @@ Item {
     }
 
     Rectangle {
-      x: 0; y: 44
+      x: 0; y: Layout.home.dividerY
       width: calendar.width; height: 1
       color: Qt.rgba(1, 1, 1, 0.11)
     }
 
     Flickable {
       id: eventsFlick
-      x: 0; y: 48
+      x: 0; y: Layout.home.eventsY
       width: calendar.width
-      height: Math.max(0, calendar.height - 48)
+      height: Math.max(0, calendar.height - Layout.home.eventsY)
       contentWidth: width
       contentHeight: eventsCol.height
       clip: true
@@ -643,15 +650,15 @@ Item {
           Item {
             required property var modelData
             width: eventsCol.width
-            height: 30
+            height: Layout.home.eventH
             Rectangle {
-              x: 0; y: 3
-              width: 3; height: 24; radius: 1.5
+              x: 0; y: 4
+              width: 3; height: Layout.home.eventBarH; radius: 1.5
               color: view.tint
             }
             Column {
-              x: 11; y: 1
-              width: parent.width - 11
+              x: 12; y: 0
+              width: parent.width - 12
               spacing: 0
               Face {
                 width: parent.width
@@ -723,9 +730,9 @@ Item {
       font.weight: Font.DemiBold
     }
     DnButton {
-      x: view.width - view.pad - 30
-      y: view.headerY - 1
-      width: 30; height: 28; radius: 8
+      x: view.width - view.pad - view.actionSize
+      y: view.headerY
+      width: view.actionSize; height: view.actionH; radius: 8
       onClicked: view.pickerOpen = false
       NotchIcon {
         anchors.centerIn: parent
@@ -735,9 +742,9 @@ Item {
 
     Flickable {
       id: pickList
-      x: view.pad; y: view.headerY + 38
+      x: view.pad; y: view.headerY + Layout.home.pickerListY
       width: view.width - view.pad * 2
-      height: Math.max(0, view.bodyBottom - view.headerY - 38)
+      height: Math.max(0, view.bodyBottom - view.headerY - Layout.home.pickerListY)
       contentHeight: sinkCol.height
       clip: true
       boundsBehavior: Flickable.StopAtBounds
@@ -745,14 +752,14 @@ Item {
       Column {
         id: sinkCol
         width: pickList.width
-        spacing: 2
+        spacing: Layout.home.pickerRowGap
         Repeater {
           model: view.island ? view.island.audioSinks : []
           DnButton {
             id: sinkRow
             required property var modelData
             width: sinkCol.width
-            height: 34; radius: 10
+            height: Layout.home.pickerRowH; radius: 8
             fillColor: modelData.current ? Qt.rgba(1, 1, 1, 0.07) : "transparent"
             hoverColor: Qt.rgba(1, 1, 1, 0.11)
             pressColor: Qt.rgba(1, 1, 1, 0.16)
@@ -778,7 +785,7 @@ Item {
         }
         Face {
           visible: !view.island || view.island.audioSinks.length === 0
-          width: parent.width; height: 34
+          width: parent.width; height: Layout.home.pickerRowH
           verticalAlignment: Text.AlignVCenter
           text: "No audio outputs found"
           color: Qt.rgba(1, 1, 1, 0.55)
