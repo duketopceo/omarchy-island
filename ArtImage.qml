@@ -6,8 +6,9 @@ import "Glyphs.js" as Glyphs
 // Rounded album art: the picture once it has loaded, the music glyph on a
 // faint plate while it loads, when there is no art, or when loading fails.
 // `source` is already filtered by Media.artUrl(). Every instance asks for the
-// same decoded size, so the pill's thumbnail and the card's art share one
-// cached image (and one download) in Qt's in-memory pixmap cache.
+// same decoded size, so the pill's thumbnail and Home's large art share one
+// cached image (and one download) in Qt's in-memory pixmap cache. 256 px keeps
+// the 112 px Home art sharp at 2x scale.
 ClippingRectangle {
   id: art
 
@@ -26,20 +27,18 @@ ClippingRectangle {
     asynchronous: true
     cache: true
     fillMode: Image.PreserveAspectCrop
-    sourceSize.width: 192
-    sourceSize.height: 192
+    sourceSize.width: 256
+    sourceSize.height: 256
     opacity: art.ready ? 1 : 0
     Behavior on opacity { NumberAnimation { duration: Commons.Style.duration(160) } }
   }
 
-  Text {
+  Icon {
     visible: !art.ready
-    textFormat: Text.PlainText
-    text: Glyphs.GLYPHS.music
+    glyph: Glyphs.GLYPHS.music
     color: art.ink
     opacity: 0.8
-    font.family: Commons.Style.font.family
-    font.pixelSize: art.glyphSize
+    size: art.glyphSize
     anchors.centerIn: parent
   }
 }

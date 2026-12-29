@@ -1,15 +1,18 @@
-// Pure geometry for the Island: camera width, cutout matching, compact pill
+// Pure geometry for the Island: camera width, cutout matching, closed notch
 // and card sizes. ES5, no Qt types. All outputs are logical pixels.
 //
 // probe  = { cutouts: [{connector, width, height, top}], model: "j316" }
 // screen = { name, width, height, physicalWidth, physicalHeight }
 
-var COMPACT_H = 28
-var COMPACT_MIN_W = 220
+// Boring Notch's closed height on a non-notch screen is 32; a real cutout's
+// logical height (top / scale) wins when it is taller.
+var COMPACT_H = 32
+// A screen with no cutout still gets a pill at least this wide.
+var COMPACT_MIN_W = 184
 var EAR_CAP = 56
 var SCREEN_MARGIN = 16
 var CARD_W = 720
-var CARD_H = 380
+var CARD_H = 420
 var VIRTUAL_CAMERA_W = 160   // logical px for a pill with no real cutout
 var MATCH_TOLERANCE = 4      // physical px
 var FALLBACK_FRACTION = 0.12
@@ -64,8 +67,10 @@ function cameraPhysical(model, cutout) {
   return Math.round(_num(cutout.width) * FALLBACK_FRACTION)
 }
 
-function compactWidth(cameraWidth, screenWidth) {
-  var w = Math.max(COMPACT_MIN_W, _num(cameraWidth) + 2 * EAR_CAP)
+// Closed width for a camera `cameraWidth` wide: the cutout itself on a notched
+// screen, a small capsule floor otherwise.
+function compactWidth(cameraWidth, screenWidth, hasCutout) {
+  var w = hasCutout ? _num(cameraWidth) : Math.max(COMPACT_MIN_W, _num(cameraWidth) + 24)
   return Math.max(0, Math.min(w, _num(screenWidth) - SCREEN_MARGIN))
 }
 
@@ -80,25 +85,49 @@ function compute(probe, screen, override) {
   var cutout = matchCutout(p.cutouts, s)
   var phys = cameraPhysical(p.model, cutout)
   var hasCutout = phys > 0
+  var scale = scaleOf(s)
   var camera
   if (_num(override) > 0) camera = Math.round(_num(override))
-  else if (hasCutout) camera = Math.round(phys / scaleOf(s))
+  else if (hasCutout) camera = Math.round(phys / scale)
   else camera = VIRTUAL_CAMERA_W
-  var width = compactWidth(camera, s.width)
+  var cutoutTop = hasCutout ? Math.round(_num(cutout.top) / scale) : 0
+  var height = Math.max(COMPACT_H, cutoutTop)
+  var width = compactWidth(camera, s.width, hasCutout)
   var ear = Math.max(0, Math.min(EAR_CAP, Math.floor((width - camera) / 2)))
   return {
     hasCutout: hasCutout,
     cutoutTop: hasCutout ? _num(cutout.top) : 0,
+    cutoutHeight: cutoutTop,
     cameraWidth: camera,
     compactWidth: width,
-    compactHeight: COMPACT_H,
+    compactHeight: height,
     earWidth: ear,
     card: cardSize(s.width)
   }
 }
 
+// Left margin for a window of `winWidth` centred on `centerX` (screen-local
+// px), clamped so the window stays on a screen `screenWidth` wide.
+function anchorLeft(centerX, winWidth, screenWidth) {
+  var w = Math.max(0, Number(winWidth) || 0)
+  var sw = Math.max(0, Number(screenWidth) || 0)
+  var cx = Number(centerX)
+  if (!isFinite(cx)) cx = sw / 2
+  return Math.max(0, Math.min(Math.round(cx - w / 2), Math.max(0, Math.round(sw - w))))
+}
+
+// Left margin for a window centred on the screen itself (the camera's true
+// center on a notched laptop; the bar no longer moves the island aside).
+function centeredLeft(winWidth, screenWidth) {
+  return anchorLeft(_num(screenWidth) / 2, winWidth, screenWidth)
+}
+
+
+
+
 if (typeof module !== "undefined") {
   module.exports = {
+    anchorLeft: anchorLeft, centeredLeft: centeredLeft,
     COMPACT_H: COMPACT_H, COMPACT_MIN_W: COMPACT_MIN_W, EAR_CAP: EAR_CAP,
     SCREEN_MARGIN: SCREEN_MARGIN, CARD_W: CARD_W, CARD_H: CARD_H,
     VIRTUAL_CAMERA_W: VIRTUAL_CAMERA_W,

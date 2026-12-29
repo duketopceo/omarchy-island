@@ -22,6 +22,8 @@ function plateRadius(outer, inset) { return Math.max(8, outer - inset) }
 // Type roles -> Omarchy Style.font key. Card pages keep label and caption at body size
 // (R12); only the compact pill uses the smaller keys.
 var typeRoles = {
+  largeTitle:  { font: "display",   weight: "bold",     colour: "text" },
+  headline:    { font: "heading",   weight: "semibold", colour: "text" },
   display:     { font: "display",   weight: "bold",     colour: "text" },
   title:       { font: "heading",   weight: "bold",     colour: "text" },
   body:        { font: "body",      weight: "regular",  colour: "text" },
@@ -34,10 +36,11 @@ var icon = { control: "icon", tileHead: "iconLarge", pill: "iconSmall" }
 
 var EDGE_LIGHT_H = 2
 
-// Window margin (KTD5): largest ear + open overshoot + rim. Overshoot is
-// Motion.maxOvershoot(open, 422) = 2.66 px, rounded up; a test pins this against Motion.js.
+// Window margin: largest ear + open overshoot + rim. Overshoot is
+// Motion.maxOvershoot(open, 422) for Boring Notch's open spring (.38 s,
+// bounce .2) = 6.36 px, rounded up to 7; a test pins this against Motion.js.
 var EAR_MAX = 16
-var OPEN_OVERSHOOT_PX = 3
+var OPEN_OVERSHOOT_PX = 7
 
 function windowMargin() {
   var side = EAR_MAX + OPEN_OVERSHOOT_PX + spacing.hair

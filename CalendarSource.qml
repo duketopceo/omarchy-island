@@ -5,9 +5,10 @@ import "Calendar.js" as Calendar
 
 // Next calendar event for the Island. Runs bin/island-calendar (read-only)
 // once a minute, or every 10 minutes while it finds no calendar source, and
-// keeps the next 24 hours of events. Calendar.js turns them into the activity:
-// an ear countdown inside 10 minutes, otherwise a card row. Join opens the
-// event's allowlisted meeting link with xdg-open.
+// keeps the next 8 days of events. Home shows them in the calendar column;
+// Calendar.js turns the timed ones into the compact activity (an ear countdown
+// inside 10 minutes, otherwise a card row). Join opens the event's allowlisted
+// meeting link with xdg-open.
 Scope {
   id: src
 

@@ -1,0 +1,65 @@
+const test = require("node:test")
+const assert = require("node:assert/strict")
+const Timer = require("../Timer.js")
+
+test("start ignores non-positive durations and sets a wall-clock deadline", () => {
+  assert.deepEqual(Timer.start(Timer.initial(), 0, 1000), Timer.initial())
+  assert.deepEqual(Timer.start(Timer.initial(), -5, 1000), Timer.initial())
+  const s = Timer.start(Timer.initial(), 90, 1000)
+  assert.equal(s.phase, "running")
+  assert.equal(s.total, 90)
+  assert.equal(s.endAt, 91000)
+})
+
+test("remaining time rounds partial seconds up while running", () => {
+  const s = Timer.start(Timer.initial(), 15, 1000)
+  assert.equal(Timer.remainingMs(s, 1000), 15000)
+  assert.equal(Timer.remainingSec(s, 1000), 15)
+  assert.equal(Timer.remainingSec(s, 1500), 15)
+  assert.equal(Timer.remainingSec(s, 16000), 0)
+})
+
+test("pause preserves remaining time and resume resets the deadline", () => {
+  const running = Timer.start(Timer.initial(), 20, 5000)
+  const paused = Timer.pause(running, 8000)
+  assert.equal(paused.phase, "paused")
+  assert.equal(paused.remaining, 17)
+  assert.equal(paused.endAt, 0)
+  assert.equal(Timer.remainingSec(paused, 999999), 17)
+  const resumed = Timer.resume(paused, 12000)
+  assert.equal(resumed.phase, "running")
+  assert.equal(resumed.endAt, 29000)
+})
+
+test("tick finishes at the deadline and only while running", () => {
+  const s = Timer.start(Timer.initial(), 10, 1000)
+  assert.equal(Timer.tick(s, 10999), s)
+  assert.deepEqual(Timer.tick(s, 11000), { phase: "finished", total: 10, remaining: 0, endAt: 0 })
+  const paused = Timer.pause(s, 3000)
+  assert.equal(Timer.tick(paused, 999999), paused)
+})
+
+test("clock and compact labels format hours, minutes, and seconds", () => {
+  assert.equal(Timer.clock(0), "00:00")
+  assert.equal(Timer.clock(90), "01:30")
+  assert.equal(Timer.clock(3661), "1:01:01")
+  assert.equal(Timer.compact(59), "0:59")
+  assert.equal(Timer.compact(90), "1:30")
+  assert.equal(Timer.compact(3600), "1h")
+  assert.equal(Timer.compact(5400), "1h 30min")
+})
+
+test("preset indexes cover ten-second steps up to one minute then minutes", () => {
+  assert.equal(Timer.indexToSeconds(1), 10)
+  assert.equal(Timer.indexToSeconds(5), 50)
+  assert.equal(Timer.indexToSeconds(6), 60)
+  assert.equal(Timer.indexToSeconds(Timer.MAX_INDEX), 7200)
+  assert.equal(Timer.secondsToIndex(10), 1)
+  assert.equal(Timer.secondsToIndex(60), 6)
+  assert.equal(Timer.secondsToIndex(7200), Timer.MAX_INDEX)
+  assert.equal(Timer.tickLabel(0), "0")
+  assert.equal(Timer.tickLabel(5), "")
+  assert.equal(Timer.tickLabel(6), "1")
+  assert.equal(Timer.tickLabel(10), "5")
+  assert.equal(Timer.tickLabel(11), "")
+})

@@ -5,7 +5,6 @@
 
 var EAR_MIN = 56
 var EAR_MAX = 120
-var BUBBLE_GAP = 6
 var DOT_SIZE = 8
 var DOT_GAP = 4
 var DOT_PAD = 6     // space between the camera cutout and the first dot
@@ -14,7 +13,7 @@ var ALERT_W = 360
 var ALERT_H = 76
 
 // Same values as Geom.COMPACT_MIN_W / SCREEN_MARGIN; QML imports this file alone.
-var COMPACT_MIN_W = 220
+var COMPACT_MIN_W = 184
 var SCREEN_MARGIN = 16
 
 function _num(v) {
@@ -22,9 +21,10 @@ function _num(v) {
   return isFinite(n) ? n : 0
 }
 
-// "notch" (black, matches the cutout) only for the compact pill on a cutout.
+// The body is the black notch on every screen and in every mode (Boring Notch
+// look); kept as a function because callers and tests read the surface name.
 function surface(hasCutout, mode) {
-  return hasCutout && (mode === "compact" || mode === "split") ? "notch" : "theme"
+  return "notch"
 }
 
 function _lin(c) {
@@ -54,27 +54,35 @@ function textOnBlack(text, background) {
 var MEDIA_EAR_MIN = 36
 var MEDIA_GAP = 16
 
-// wantEar: content width the widest ear needs, padding included.
-// opts = { bubble: bool, dots: int, media?: bool, screenWidth?: number }
+// wantEar: content width the widest ear needs, padding included. 0 = idle.
+// opts = { dots: int, media?: bool, screenWidth?: number }
+// On a cutout screen the closed body is exactly the camera when idle, and
+// grows the ears (Boring Notch's closed chin) only for live content or dots.
 function compact(geom, wantEar, opts) {
   var o = opts || {}
+  var hasCutout = !!geom.hasCutout
   var dotSlot = o.dots > 0 ? DOT_SLOT : 0
   var cam = _num(geom.cameraWidth)
-  var tight = o.media === true && !geom.hasCutout && !(o.dots > 0)
-  var ear = Math.max(tight ? MEDIA_EAR_MIN : EAR_MIN, Math.min(EAR_MAX, _num(wantEar) + dotSlot))
-  var width = tight ? 2 * ear + MEDIA_GAP : Math.max(COMPACT_MIN_W, cam + 2 * ear)
+  var content = Math.max(0, _num(wantEar)) + dotSlot
+  var ear, width
+  if (hasCutout) {
+    ear = content > 0 ? Math.min(EAR_MAX, content) : 0
+    width = cam + 2 * ear
+  } else {
+    ear = Math.max(o.dots > 0 ? dotSlot + 12 : 12, Math.min(EAR_MAX, content))
+    width = Math.max(COMPACT_MIN_W, cam + 2 * ear)
+  }
   if (o.screenWidth !== undefined && o.screenWidth !== null) {
     width = Math.max(0, Math.min(width, _num(o.screenWidth) - SCREEN_MARGIN))
   }
-  ear = Math.min(EAR_MAX, Math.floor((width - (tight ? MEDIA_GAP : cam)) / 2))
+  ear = Math.max(0, Math.min(EAR_MAX, Math.floor((width - cam) / 2)))
   var height = geom.compactHeight
   return {
     width: width,
     height: height,
     earWidth: ear,
     textWidth: Math.max(0, ear - dotSlot),
-    dotSlot: dotSlot,
-    bubble: o.bubble ? { offset: width + BUBBLE_GAP, size: height } : null
+    dotSlot: dotSlot
   }
 }
 
@@ -87,8 +95,20 @@ function cardHeight(m) {
   return Math.min(_num(m.max), Math.max(_num(m.min), Math.ceil(h)))
 }
 
-function alertSize(geom) {
-  return { width: Math.min(ALERT_W, geom.card.width), height: ALERT_H }
+function alertSize(geom, kind, opts) {
+  var k = String(kind || "")
+  var base = geom.hasCutout ? _num(geom.cameraWidth) + 16 : 88
+  var extra = 120
+  if (k === "charging" || k === "battery") extra = 180
+  else if (k === "bluetooth") extra = 150
+  else if (k === "hud") extra = 140
+  else if (k === "timer") extra = 170
+  else if (k === "screenrecording" || k === "media") extra = 70
+  var sw = opts && opts.screenWidth > 0 ? _num(opts.screenWidth) - SCREEN_MARGIN : 0
+  var w = base + extra
+  if (sw > 0) w = Math.min(w, sw)
+  w = Math.min(w, geom.card.width)
+  return { width: w, height: Math.max(26, _num(geom.compactHeight)) }
 }
 
 // s = { cardShown, fullscreen, state }
@@ -96,8 +116,18 @@ function showAlert(s) {
   return s.state === "closed" && !s.fullscreen && !s.cardShown
 }
 
-function bubbleVisible(hasSecond, alertShowing, cardShown) {
-  return !!hasSecond && !alertShowing && !cardShown
+// ---- split pill (KTD5) ----
+// The pill's two slots from Activity.layout(): the main capsule's activity and
+// the second capsule's, never more.
+function split(layout) {
+  return { main: (layout && layout.top) || null, second: (layout && layout.second) || null }
+}
+
+// The card page a compact click opens: media goes to Music; other activities
+// keep the current page.
+var SPLIT_PAGES = { "media": "music", "timer": "timer", "screenrecording": "recording" }
+function splitTarget(activity) {
+  return (activity && SPLIT_PAGES[activity.id]) || ""
 }
 
 // ---- list pages (Inbox, Shelf) ----
@@ -113,8 +143,8 @@ function listHeight(o) {
 
 if (typeof module !== "undefined") module.exports = {
   reservedRows: reservedRows, listHeight: listHeight,
-  EAR_MIN: EAR_MIN, EAR_MAX: EAR_MAX, BUBBLE_GAP: BUBBLE_GAP, DOT_SIZE: DOT_SIZE,
+  EAR_MIN: EAR_MIN, EAR_MAX: EAR_MAX, DOT_SIZE: DOT_SIZE,
   DOT_GAP: DOT_GAP, DOT_PAD: DOT_PAD, DOT_SLOT: DOT_SLOT, MEDIA_EAR_MIN: MEDIA_EAR_MIN, MEDIA_GAP: MEDIA_GAP, ALERT_W: ALERT_W, ALERT_H: ALERT_H,
   surface: surface, contrast: contrast, textOnBlack: textOnBlack,
-  compact: compact, cardHeight: cardHeight, alertSize: alertSize, showAlert: showAlert, bubbleVisible: bubbleVisible
+  compact: compact, cardHeight: cardHeight, alertSize: alertSize, showAlert: showAlert, split: split, splitTarget: splitTarget
 }

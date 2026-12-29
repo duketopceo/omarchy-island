@@ -1,74 +1,59 @@
 import QtQuick 6.11
-import qs.Commons as Commons
 
-// A transient alert's content (R4, KTD7): a glyph, or a level ring when the
-// alert carries a level (charging), then the title over the detail, each one
-// line and elided. The window fixes the size; long strings never change it.
+// DynamicNotch compact transient alerts: one row in the black closed body.
+// Charging uses the percentage + battery row; other alerts put title left and
+// their real detail right.
 Item {
   id: view
-
-  // Alert.current() output: { kind, title, detail, glyph, level }.
   property var alert: null
-  property color textColor: Commons.Color.popups.text
-  property color accent: Commons.Color.accent
+  readonly property bool charging: view.alert !== null && (view.alert.kind === "charging" || view.alert.kind === "battery")
+  readonly property real level: view.charging ? Math.max(0, Math.min(1, Number(view.alert.level) || 0)) : 0
+  readonly property string percent: view.alert ? Math.round(view.level * 100) + "%" : ""
+  readonly property color tint: view.level <= 0.2 ? "#ff453a" : "#34c759"
 
-  readonly property int pad: Commons.Style.spacing.huge
-  readonly property int iconSize: Math.max(0, height - pad * 2)
-  readonly property bool hasLevel: view.alert !== null && typeof view.alert.level === "number"
-
-  Item {
-    id: icon
-    x: view.pad
-    width: view.iconSize
-    height: view.iconSize
-    anchors.verticalCenter: parent.verticalCenter
-
-    Canvas {
-      id: ring
-      anchors.fill: parent
-      visible: view.hasLevel
-      readonly property real level: view.hasLevel ? Math.max(0, Math.min(1, view.alert.level)) : 0
-      onLevelChanged: requestPaint()
-      onVisibleChanged: requestPaint()
-      onPaint: {
-        var ctx = getContext("2d")
-        ctx.reset()
-        var r = Math.min(width, height) / 2 - 3
-        ctx.lineWidth = 4
-        ctx.lineCap = "round"
-        ctx.strokeStyle = Qt.rgba(view.textColor.r, view.textColor.g, view.textColor.b, Commons.Style.selectedFillAlpha)
-        ctx.beginPath(); ctx.arc(width / 2, height / 2, r, 0, Math.PI * 2); ctx.stroke()
-        ctx.strokeStyle = view.accent
-        ctx.beginPath(); ctx.arc(width / 2, height / 2, r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * ring.level); ctx.stroke()
-      }
-    }
-
-    Icon {
-      anchors.centerIn: parent
-      glyph: view.alert ? view.alert.glyph : ""
-      color: view.hasLevel ? view.accent : view.textColor
-      size: view.hasLevel ? Commons.Style.font.body : Commons.Style.font.displayLarge
-    }
+  ChargingStatus {
+    visible: view.charging
+    anchors.fill: parent
+    title: view.alert ? String(view.alert.title || "Charging") : "Charging"
+    level: view.level
+    percentText: view.percent
   }
 
-  Column {
-    anchors.left: icon.right
-    anchors.leftMargin: Commons.Style.spacing.huge
-    anchors.right: parent.right
-    anchors.rightMargin: view.pad
-    anchors.verticalCenter: parent.verticalCenter
-    spacing: Commons.Style.spacing.sm
-
-    Txt {
-      width: parent.width
-      kind: "title"
-      text: view.alert ? view.alert.title : ""
-      color: view.textColor
+  Item {
+    visible: !view.charging
+    anchors.fill: parent
+    NotchIcon {
+      id: glyph
+      x: 16
+      anchors.verticalCenter: parent.verticalCenter
+      width: 17; height: 17
+      name: view.alert && view.alert.kind === "bluetooth" ? "headphones" : (view.alert && view.alert.kind === "shelf" ? "shelf" : "messages")
+      color: Qt.rgba(1, 1, 1, 0.86)
     }
-    Txt {
-      width: parent.width
-      kind: "caption"
-      text: view.alert ? view.alert.detail : ""
+    Face {
+      anchors.left: glyph.right
+      anchors.leftMargin: 8
+      anchors.right: detail.left
+      anchors.rightMargin: 12
+      anchors.verticalCenter: parent.verticalCenter
+      text: view.alert ? String(view.alert.title || "") : ""
+      color: "white"
+      font.pixelSize: 14
+      font.weight: Font.Medium
+      elide: Text.ElideRight
+    }
+    Face {
+      id: detail
+      anchors.right: parent.right
+      anchors.rightMargin: 16
+      anchors.verticalCenter: parent.verticalCenter
+      width: Math.min(implicitWidth, parent.width * 0.46)
+      text: view.alert ? String(view.alert.detail || "") : ""
+      color: Qt.rgba(1, 1, 1, 0.55)
+      font.pixelSize: 14
+      font.weight: Font.Medium
+      elide: Text.ElideRight
+      horizontalAlignment: Text.AlignRight
     }
   }
 }

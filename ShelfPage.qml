@@ -1,15 +1,10 @@
 import QtQuick 6.11
-import qs.Commons as Commons
-import "Glyphs.js" as Glyphs
-import "Motion.js" as Motion
 import "Presentation.js" as Presentation
-import "Tokens.js" as Tokens
 
 // Shelf: the files dropped on the pill, newest first. Four rows show at once
 // and the rest scroll inside the card's fixed height. Each row is the file name
-// over its folder, with open, show in folder, copy path and remove. The shelf
-// holds references only; it empties itself after an hour (Shelf.js). Empty, the
-// empty state.
+// over its folder, with Open, Folder, Copy and Remove actions. The shelf holds
+// references only; it empties itself after an hour (Shelf.js).
 Item {
   id: page
 
@@ -17,23 +12,42 @@ Item {
   property int maxRows: 0
 
   readonly property int cap: 4
-  readonly property int gap: Commons.Style.spacing.lg
-  readonly property int rowH: Tokens.tileHeight(2)
+  readonly property int rowH: 56
+  readonly property int gap: 8
+  readonly property int emptyH: 138
   readonly property var rows: page.island ? page.island.shelfRows : []
 
   function count() { return Presentation.reservedRows(page.rows.length, page.cap) }
   function heightFor(n) {
     return Presentation.listHeight({ rows: n, rowH: page.rowH, gap: page.gap,
-      empty: page.rows.length === 0, noteH: Tokens.tileHeight(3) })
+      empty: page.rows.length === 0, noteH: page.emptyH })
   }
 
-  // One wheel notch moves one row.
-  readonly property int rowStep: page.rowH + page.gap
-  property real wheelPart: 0
   readonly property real maxScroll: Math.max(0, flick.contentHeight - flick.height)
-  onVisibleChanged: if (page.visible) { wheelAnim.stop(); page.wheelPart = 0; flick.contentY = 0 }
-  // Removed or expired rows must not leave the list scrolled past its end.
-  onMaxScrollChanged: if (flick.contentY > page.maxScroll) { wheelAnim.stop(); flick.contentY = page.maxScroll }
+  onVisibleChanged: if (page.visible) flick.contentY = 0
+  onMaxScrollChanged: if (flick.contentY > page.maxScroll) flick.contentY = page.maxScroll
+
+  component ActionButton: DnButton {
+    id: action
+    property string label: ""
+    property bool danger: false
+    width: actionLabel.implicitWidth + 18
+    height: 26
+    radius: 8
+    fillColor: action.danger ? Qt.rgba(1, 0.27, 0.23, 0.13) : Qt.rgba(1, 1, 1, 0.08)
+    hoverColor: action.danger ? Qt.rgba(1, 0.27, 0.23, 0.22) : Qt.rgba(1, 1, 1, 0.14)
+    pressColor: action.danger ? Qt.rgba(1, 0.27, 0.23, 0.3) : Qt.rgba(1, 1, 1, 0.2)
+
+    Face {
+      id: actionLabel
+      anchors.centerIn: parent
+      text: action.label
+      color: action.danger ? "#ff7a70" : "white"
+      opacity: action.danger ? 0.95 : 0.82
+      font.pixelSize: 11
+      font.weight: Font.DemiBold
+    }
+  }
 
   Flickable {
     id: flick
@@ -48,92 +62,77 @@ Item {
     WheelHandler {
       acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
       onWheel: function(event) {
-        // Touchpads report pixel deltas: follow them 1:1, no easing.
-        if (event.pixelDelta.y !== 0) {
-          wheelAnim.stop()
-          flick.contentY = Math.max(0, Math.min(page.maxScroll, flick.contentY - event.pixelDelta.y))
-          return
-        }
-        // 120 is one notch; a high-resolution wheel sends it in small parts.
-        page.wheelPart += event.angleDelta.y
-        var notches = page.wheelPart > 0 ? Math.floor(page.wheelPart / 120) : Math.ceil(page.wheelPart / 120)
-        if (notches === 0) return
-        page.wheelPart -= notches * 120
-        var base = wheelAnim.running ? wheelAnim.to : flick.contentY
-        var to = Math.max(0, Math.min(page.maxScroll, base - notches * page.rowStep))
-        wheelAnim.stop()
-        wheelAnim.from = flick.contentY
-        wheelAnim.to = to
-        wheelAnim.start()
+        var delta = event.pixelDelta.y !== 0 ? event.pixelDelta.y : event.angleDelta.y / 2
+        flick.contentY = Math.max(0, Math.min(page.maxScroll, flick.contentY - delta))
       }
-    }
-
-    NumberAnimation {
-      id: wheelAnim
-      target: flick
-      property: "contentY"
-      duration: Commons.Style.duration(Motion.SNAP_MS)
-      easing.type: Easing.OutCubic
     }
 
     Column {
       id: list
-      width: flick.width
-      // Room for the scroll mark beside the rows when the list is longer than the card.
-      rightPadding: page.maxScroll > 0 ? Commons.Style.spacing.lg : 0
-      // From the row count, so a rebuilt list never collapses the scroll position.
-      height: page.rows.length * page.rowStep - page.gap
+      width: flick.width - (page.maxScroll > 0 ? 10 : 0)
       spacing: page.gap
 
       Repeater {
         model: page.rows
 
-        Item {
+        Rectangle {
           id: cell
           required property var modelData
-          width: list.width - list.rightPadding
+          width: list.width
           height: page.rowH
-
-          Plate {
-            anchors.fill: parent
-          }
+          radius: 12
+          color: Qt.rgba(1, 1, 1, 0.06)
 
           Column {
             anchors.left: parent.left
-            anchors.leftMargin: Commons.Style.spacing.xl
+            anchors.leftMargin: 12
             anchors.right: actions.left
-            anchors.rightMargin: Commons.Style.spacing.lg
+            anchors.rightMargin: 10
             anchors.verticalCenter: parent.verticalCenter
+            spacing: 2
 
-            Txt { width: parent.width; text: cell.modelData.name }
-            Txt { width: parent.width; kind: "caption"; text: cell.modelData.dir }
+            Face {
+              width: parent.width
+              text: cell.modelData.name
+              color: "white"
+              opacity: 0.94
+              font.pixelSize: 12
+              font.weight: Font.DemiBold
+              elide: Text.ElideRight
+            }
+            Face {
+              width: parent.width
+              text: cell.modelData.dir
+              color: "white"
+              opacity: 0.46
+              font.pixelSize: 10
+              font.weight: Font.Medium
+              elide: Text.ElideRight
+            }
           }
 
           Row {
             id: actions
             anchors.right: parent.right
-            anchors.rightMargin: Commons.Style.spacing.lg
+            anchors.rightMargin: 10
             anchors.verticalCenter: parent.verticalCenter
-            spacing: Commons.Style.spacing.md
+            spacing: 6
 
-            GlyphButton {
-              glyph: Glyphs.GLYPHS.open
-              hint: "Open"
+            ActionButton {
+              label: "Open"
               onClicked: if (page.island) page.island.shelfOpen(cell.modelData.path)
             }
-            GlyphButton {
-              glyph: Glyphs.GLYPHS.folder
-              hint: "Show in folder"
+            ActionButton {
+              label: "Folder"
               onClicked: if (page.island) page.island.shelfShow(cell.modelData.path)
             }
-            GlyphButton {
-              glyph: Glyphs.GLYPHS.copy
-              hint: "Copy path"
+            ActionButton {
+              label: "Copy"
               onClicked: if (page.island) page.island.shelfCopy(cell.modelData.path)
             }
-            GlyphButton {
-              glyph: Glyphs.GLYPHS.cancel
-              hint: "Remove"
+            ActionButton {
+              label: "Remove"
+              danger: true
               onClicked: if (page.island) page.island.shelfRemove(cell.modelData.path)
             }
           }
@@ -142,23 +141,22 @@ Item {
     }
   }
 
-  // Where the visible rows sit in a list longer than the card.
   Rectangle {
     visible: flick.visible && page.maxScroll > 0
     anchors.right: parent.right
-    width: Commons.Style.spacing.xs
-    radius: width / 2
+    width: 4
+    radius: 2
     height: Math.round(flick.height * flick.height / Math.max(1, flick.contentHeight))
     y: page.maxScroll > 0 ? Math.round((flick.height - height) * flick.contentY / page.maxScroll) : 0
-    color: Commons.Color.muted
+    color: Qt.rgba(1, 1, 1, 0.28)
   }
 
-  EmptyNote {
+  EmptyState {
     visible: page.rows.length === 0
     width: parent.width
-    height: Tokens.tileHeight(3)
-    glyph: Glyphs.GLYPHS.folder
-    text: "Drop files on the island"
+    height: page.emptyH
+    icon: "shelf"
+    title: "Drop files on the island"
     hint: "Dropped files wait here for an hour"
   }
 }

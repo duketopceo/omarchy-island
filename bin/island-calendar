@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Island calendar reader: the next 24 hours of events as one JSON object.
+"""Island calendar reader: the next 8 days of events as one JSON object.
 
-Prints {"source": name, "events": [{"title", "start", "end", "url"}]} with
-epoch-millisecond times, earliest first, at most five, timed events only (no
-all-day events). "url" is a Zoom, Google Meet or Microsoft Teams https link
-found in the event, or "".
+Prints {"source": name, "events": [{"title", "start", "end", "url", "allDay"}]}
+with epoch-millisecond times, earliest first, at most 24. All-day events use
+local midnight as start and the next local midnight as exclusive end. "url" is
+a Zoom, Google Meet or Microsoft Teams https link found in the event, or "".
 
 Sources, in order: Omarchy's calendar file
 (~/.local/state/omarchy/calendar-events.json, written by
@@ -28,14 +28,14 @@ import signal
 import subprocess
 import sys
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from urllib.parse import urlsplit
 
 BACKSTOP_SECONDS = 40
-HORIZON_MS = 24 * 3600 * 1000
+HORIZON_MS = 8 * 24 * 3600 * 1000
 DEFAULT_LENGTH_MS = 30 * 60 * 1000
-MAX_EVENTS = 5
+MAX_EVENTS = 24
 MAX_TITLE = 200
 MEETING_HOSTS = {"meet.google.com", "teams.microsoft.com", "teams.live.com", "zoom.us"}
 SUFFIX_HOSTS = {"zoom.us"}  # subdomains allowed too (us02web.zoom.us)
@@ -118,6 +118,17 @@ def parse_moment(text: object, day: object = None):
     return None
 
 
+def local_midnight(ms: int) -> int:
+    d = datetime.fromtimestamp(ms / 1000)
+    return int(datetime(d.year, d.month, d.day).timestamp() * 1000)
+
+
+def next_local_midnight(ms: int) -> int:
+    d = datetime.fromtimestamp(ms / 1000)
+    nxt = datetime(d.year, d.month, d.day) + timedelta(days=1)
+    return int(nxt.timestamp() * 1000)
+
+
 def parse_date(text: str):
     for f in DATE_FORMATS:
         try:
@@ -140,17 +151,28 @@ def normalize(raw: dict, now: int):
     title = raw.get("title") or raw.get("summary") or ""
     title = " ".join(str(title).split())[:MAX_TITLE] or "Event"
     day = raw.get("dateKey") or raw.get("date")
-    if truthy(raw.get("allDay")) or truthy(raw.get("all_day")) or truthy(raw.get("all-day")):
-        return None
+    flagged_all_day = (truthy(raw.get("allDay")) or truthy(raw.get("all_day"))
+                       or truthy(raw.get("all-day")))
     start = parse_moment(raw.get("start"), day)
-    if not start or start[1]:
+    if not start:
         return None
+    all_day = flagged_all_day or start[1]
     end = parse_moment(raw.get("end"), raw.get("endDateKey") or day)
-    end_ms = end[0] if end and not end[1] and end[0] > start[0] else start[0] + DEFAULT_LENGTH_MS
-    if end_ms <= now or start[0] >= now + HORIZON_MS:
+    if all_day:
+        start_ms = local_midnight(start[0])
+        if end and end[0] > start_ms:
+            end_ms = local_midnight(end[0])
+            if end_ms <= start_ms:
+                end_ms = next_local_midnight(start_ms)
+        else:
+            end_ms = next_local_midnight(start_ms)
+    else:
+        end_ms = end[0] if end and not end[1] and end[0] > start[0] else start[0] + DEFAULT_LENGTH_MS
+        start_ms = start[0]
+    if end_ms <= now or start_ms >= now + HORIZON_MS:
         return None
     url = meeting_url(*(raw.get(k) for k in URL_FIELDS))
-    return {"title": title, "start": start[0], "end": end_ms, "url": url}
+    return {"title": title, "start": start_ms, "end": end_ms, "url": url, "allDay": all_day}
 
 
 def finish(raws, now: int):
@@ -202,7 +224,7 @@ def khal_source(now: int, deadline: float):
     argv = ["khal", "list"]
     for k in KHAL_FIELDS:
         argv += ["--json", k]
-    argv += ["today", "2d"]
+    argv += ["today", "8d"]
     events = []
     for line in run_tool(argv, deadline).splitlines():
         line = line.strip()
@@ -268,12 +290,20 @@ def eds_source(now: int, deadline: float):
         except Exception:  # one broken account must not hide the rest
             continue
 
+        def moment(timet):
+            # ECal hands all-day dates as UTC epoch seconds, which lands on the
+            # previous local day in negative-offset zones. Keep date components
+            # as a plain ISO date so normalize() builds local midnight itself.
+            if timet.is_date():
+                return f"{timet.get_year():04d}-{timet.get_month():02d}-{timet.get_day():02d}"
+            return timet.as_timet_with_zone(utc)
+
         def add(comp, istart, iend, *_):
             summary = comp.get_summary()
             desc = [d.get_value() for d in (comp.get_descriptions() or []) if d]
             events.append({
                 "title": summary.get_value() if summary else "",
-                "start": istart.as_timet_with_zone(utc), "end": iend.as_timet_with_zone(utc),
+                "start": moment(istart), "end": moment(iend),
                 "allDay": istart.is_date(),
                 "location": comp.get_location() or "", "description": " ".join(v for v in desc if v),
                 "url": comp.get_url() if hasattr(comp, "get_url") else "",

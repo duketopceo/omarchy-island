@@ -1,112 +1,156 @@
 import QtQuick 6.11
 import qs.Commons as Commons
-import qs.Ui
-import "Omacontrol.js" as Omacontrol
-import "Glyphs.js" as Glyphs
-import "Motion.js" as Motion
 import "SettingsGroups.js" as SettingsGroups
 
-// Settings: grouped sections (SettingsGroups.js, KTD8) of toggles in two columns,
-// the hover delays under Appearance, and the Omacontrol shortcuts. Edits save once
-// per commit (one spin step, one finished text entry or one toggle) into this
-// plugin's own shell.json entry, through the root's saveSettings(). The page is a
-// Flickable inside the card: wheel steps 56 px (two rows) with the snap preset, a 24 px
-// fade marks a side with more content, and the scroll resets when the card opens.
+// Settings in the DynamicNotch visual language: compact rows on soft plates,
+// green switches, and steppers for the open/close delays. It saves each edit
+// through the root's saveSettings() into the plugin's shell.json entry.
 Item {
   id: page
 
-  // The Island root: settings, entryExists and saveSettings(edit).
   property var island: null
-  // "saved" | "unchanged" | "noentry" from the last commit.
   property string lastResult: ""
 
-  signal holdStart()
-  signal holdEnd()
-
-  readonly property int openDelay: island && island.settings ? island.settings.openDelay : 140
-  readonly property int closeDelay: island && island.settings ? island.settings.closeDelay : 450
-  readonly property bool omacontrol: !!island && island.omacontrolAvailable === true
+  readonly property int openDelay: island && island.settings ? island.settings.openDelay : 300
+  readonly property int closeDelay: island && island.settings ? island.settings.closeDelay : 100
   readonly property bool needsEntry: (island && !island.entryExists) || page.lastResult === "noentry"
-  // Who shows notifications now (Notifs.ownership): the state line and the
-  // exact Omarchy command, as text only. The Island never runs it.
-  readonly property var own: island && island.notifOwnership ? island.notifOwnership : null
-  // The HUD only shows once the owner has turned off Omarchy's own OSD.
   readonly property bool hudWaiting: island && island.settings && island.settings.hud === true && !island.hudEffective
 
-  // A text field with focus keeps the card open (R10).
-  property bool openFocus: false
-  property bool closeFocus: false
-  readonly property bool editing: page.openFocus || page.closeFocus
-  property bool holding: false
-  onEditingChanged: page.syncHold()
-  Component.onDestruction: if (page.holding) page.holdEnd()
-
-  function syncHold() {
-    if (page.editing === page.holding) return
-    page.holding = page.editing
-    if (page.holding) page.holdStart()
-    else page.holdEnd()
+  function current(key) {
+    return page.island && page.island.settings ? page.island.settings[key] === true : SettingsGroups.defaultFor(key)
   }
-
   function commit(edit) {
     if (!page.island) return
     page.lastResult = page.island.saveSettings(edit)
   }
-
-  // The card sizes this page from its content, like every page (KTD2); the card
-  // caps it at its maximum height and the Flickable scrolls the rest.
+  function flip(key) {
+    var edit = {}
+    edit[key] = !page.current(key)
+    page.commit(edit)
+  }
   function count() { return 0 }
-  function heightFor(n) { return settingsColumn.implicitHeight }
+  function heightFor() { return settingsColumn.implicitHeight }
 
-  // Pixels per wheel notch: two 28 px rows with their 8 px gap (DESIGN.md).
-  readonly property real wheelStep: 56
-  readonly property real fadeH: Commons.Style.space(24)
+  onVisibleChanged: if (page.visible) flick.contentY = 0
 
-  onVisibleChanged: if (page.visible) { wheelAnim.stop(); flick.contentY = 0 }
+  component ToggleRow: DnButton {
+    id: row
+    property string label: ""
+    property bool checked: false
+    signal toggled()
+    height: 36
+    radius: 10
+    fillColor: Qt.rgba(1, 1, 1, 0.06)
+    hoverColor: Qt.rgba(1, 1, 1, 0.10)
+    pressColor: Qt.rgba(1, 1, 1, 0.15)
+    onClicked: row.toggled()
 
-  // One section's toggles in two columns, then its helper lines.
-  component ToggleGrid: Column {
-    id: grid
-    property var items: []
-    width: page.width
-    spacing: Commons.Style.spacing.sm
-
-    Grid {
-      columns: 2
-      columnSpacing: Commons.Style.spacing.huge
-      rowSpacing: Commons.Style.spacing.lg
-
-      Repeater {
-        model: grid.items
-
-        Toggle {
-          required property var modelData
-          width: (grid.width - Commons.Style.spacing.huge) / 2
-          height: Commons.Style.spacing.controlHeight
-          label: modelData.label
-          titleSize: Commons.Style.font.body
-          checked: page.island && page.island.settings ? page.island.settings[modelData.key] === true : SettingsGroups.defaultFor(modelData.key)
-          foreground: Commons.Color.popups.text
-          onClicked: {
-            var edit = {}
-            edit[modelData.key] = !checked
-            page.commit(edit)
-          }
-        }
-      }
+    Face {
+      anchors.left: parent.left
+      anchors.leftMargin: 12
+      anchors.right: track.left
+      anchors.rightMargin: 8
+      anchors.verticalCenter: parent.verticalCenter
+      text: row.label
+      color: "white"
+      opacity: 0.92
+      font.pixelSize: 12
+      font.weight: Font.Medium
+      elide: Text.ElideRight
     }
 
-    Repeater {
-      model: grid.items
+    Rectangle {
+      id: track
+      anchors.right: parent.right
+      anchors.rightMargin: 10
+      anchors.verticalCenter: parent.verticalCenter
+      width: 34; height: 20; radius: 10
+      color: row.checked ? "#30d158" : Qt.rgba(1, 1, 1, 0.18)
+      Behavior on color { ColorAnimation { duration: 120 } }
 
-      Txt {
-        required property var modelData
-        visible: modelData.helper !== undefined
-        height: visible ? implicitHeight : 0
-        kind: "caption"
-        wrap: true
-        width: grid.width
-        text: modelData.helper !== undefined ? modelData.label + ": " + modelData.helper : ""
+      Rectangle {
+        width: 16; height: 16; radius: 8
+        y: 2
+        x: row.checked ? track.width - width - 2 : 2
+        color: "white"
+        Behavior on x { NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
+      }
+    }
+  }
+
+  component DelayStepper: Item {
+    id: stepper
+    property string label: ""
+    property string unit: "ms"
+    property int value: 0
+    property int from: 0
+    property int to: 1000
+    property int step: 10
+    signal changed(int next)
+
+    Face {
+      anchors.left: parent.left
+      anchors.leftMargin: 12
+      anchors.right: controls.left
+      anchors.rightMargin: 6
+      anchors.verticalCenter: parent.verticalCenter
+      text: stepper.label
+      color: "white"
+      opacity: 0.78
+      font.pixelSize: 12
+      font.weight: Font.Medium
+      elide: Text.ElideRight
+    }
+
+    Row {
+      id: controls
+      anchors.right: parent.right
+      anchors.rightMargin: 8
+      anchors.verticalCenter: parent.verticalCenter
+      spacing: 4
+
+      DnButton {
+        width: 24; height: 24; radius: 7
+        enabled: stepper.value > stepper.from
+        fillColor: Qt.rgba(1, 1, 1, 0.07)
+        hoverColor: Qt.rgba(1, 1, 1, 0.13)
+        pressColor: Qt.rgba(1, 1, 1, 0.18)
+        onClicked: stepper.changed(Math.max(stepper.from, stepper.value - stepper.step))
+        Face {
+          anchors.centerIn: parent
+          text: "\u2212"
+          color: "white"
+          font.pixelSize: 15
+          font.weight: Font.Medium
+        }
+      }
+
+      Face {
+        width: 58
+        height: parent.height
+        horizontalAlignment: Text.AlignHCenter
+        verticalAlignment: Text.AlignVCenter
+        text: stepper.value + " " + stepper.unit
+        color: "white"
+        font.pixelSize: 12
+        font.weight: Font.DemiBold
+        font.features: { "tnum": 1 }
+      }
+
+      DnButton {
+        width: 24; height: 24; radius: 7
+        enabled: stepper.value < stepper.to
+        fillColor: Qt.rgba(1, 1, 1, 0.07)
+        hoverColor: Qt.rgba(1, 1, 1, 0.13)
+        pressColor: Qt.rgba(1, 1, 1, 0.18)
+        onClicked: stepper.changed(Math.min(stepper.to, stepper.value + stepper.step))
+        Face {
+          anchors.centerIn: parent
+          text: "+"
+          color: "white"
+          font.pixelSize: 14
+          font.weight: Font.Medium
+        }
       }
     }
   }
@@ -120,202 +164,131 @@ Item {
     boundsBehavior: Flickable.StopAtBounds
     flickableDirection: Flickable.VerticalFlick
 
-    // Wheel notches step 56 px, eased with the snap preset; drag and flick stay Qt's.
     WheelHandler {
       acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
       onWheel: function(event) {
         var max = Math.max(0, flick.contentHeight - flick.height)
-        // Touchpads report pixel deltas: follow them 1:1, no easing.
-        if (event.pixelDelta.y !== 0) {
-          wheelAnim.stop()
-          flick.contentY = Math.max(0, Math.min(max, flick.contentY - event.pixelDelta.y))
-          return
-        }
-        if (event.angleDelta.y === 0) return
-        var base = wheelAnim.running ? wheelAnim.to : flick.contentY
-        var to = Math.max(0, Math.min(max, base - (event.angleDelta.y > 0 ? 1 : -1) * page.wheelStep))
-        wheelAnim.stop()
-        wheelAnim.from = flick.contentY
-        wheelAnim.to = to
-        wheelAnim.start()
+        var delta = event.pixelDelta.y !== 0 ? event.pixelDelta.y : event.angleDelta.y / 2
+        flick.contentY = Math.max(0, Math.min(max, flick.contentY - delta))
       }
-    }
-
-    NumberAnimation {
-      id: wheelAnim
-      target: flick
-      property: "contentY"
-      duration: Commons.Style.duration(Motion.SNAP_MS)
-      easing.type: Easing.OutCubic
     }
 
     Column {
       id: settingsColumn
       width: flick.width
-      spacing: Commons.Style.spacing.lg
+      spacing: 18
 
       Repeater {
         model: SettingsGroups.GROUPS
 
         Column {
-          id: section
+          id: group
           required property var modelData
+          readonly property string groupId: modelData.id
+          readonly property string groupTitle: modelData.title
+          readonly property var toggles: modelData.toggles
           width: settingsColumn.width
-          spacing: Commons.Style.spacing.lg
+          spacing: 8
 
-          Txt {
-            kind: "label"
-            text: section.modelData.title
+          Face {
+            text: group.groupTitle
+            color: Qt.rgba(1, 1, 1, 0.52)
+            font.pixelSize: 11
+            font.weight: Font.DemiBold
           }
 
-          // The delays and the album-art toggle belong to Appearance.
-          Row {
-            visible: section.modelData.id === "appearance"
-            height: visible ? implicitHeight : 0
-            spacing: Commons.Style.spacing.huge * 2
+          Grid {
+            id: togglesGrid
+            width: parent.width
+            columns: 2
+            columnSpacing: 8
+            rowSpacing: 8
 
-            NumberField {
-              id: openField
-              label: "Open delay (ms)"
-              from: 0
-              to: 600
-              stepSize: 10
-              value: page.openDelay
-              foreground: Commons.Color.popups.text
-              onModified: function(newValue) { page.commit({ openDelay: newValue }) }
-              Binding { target: page; property: "openFocus"; value: openField.field.activeFocus; when: openField.visible }
+            Repeater {
+              model: group.toggles
+
+              ToggleRow {
+                required property var modelData
+                width: (togglesGrid.width - togglesGrid.columnSpacing) / 2
+                label: modelData.label
+                checked: page.current(modelData.key)
+                onToggled: page.flip(modelData.key)
+              }
             }
 
-            NumberField {
-              id: closeField
-              label: "Close delay (ms)"
-              from: 150
-              to: 1500
-              stepSize: 50
-              value: page.closeDelay
-              foreground: Commons.Color.popups.text
-              onModified: function(newValue) { page.commit({ closeDelay: newValue }) }
-              Binding { target: page; property: "closeFocus"; value: closeField.field.activeFocus; when: closeField.visible }
-            }
-
-            Toggle {
-              width: page.width - openField.width - closeField.width - Commons.Style.spacing.huge * 4
-              anchors.bottom: parent.bottom
-              label: "Load album art from the web"
-              titleSize: Commons.Style.font.body
-              checked: page.island && page.island.settings ? page.island.settings.webArt === true : true
-              foreground: Commons.Color.popups.text
-              onClicked: page.commit({ webArt: !checked })
+            ToggleRow {
+              visible: group.groupId === "appearance"
+              width: visible ? (togglesGrid.width - togglesGrid.columnSpacing) / 2 : 0
+              height: visible ? 36 : 0
+              label: "Web album art"
+              checked: page.current("webArt")
+              onToggled: page.flip("webArt")
             }
           }
 
-          ToggleGrid { items: section.modelData.toggles }
-        }
-      }
+          Rectangle {
+            visible: group.groupId === "appearance"
+            width: parent.width
+            height: visible ? 46 : 0
+            radius: 10
+            color: Qt.rgba(1, 1, 1, 0.06)
 
-    // System settings: shortcuts into Omacontrol, drawn only while it is
-    // available. Each opens its window on one page and closes the card.
-    Row {
-      id: shortcuts
-      visible: page.omacontrol
-      spacing: Commons.Style.spacing.sm
-      readonly property real cellW: (page.width - Commons.Style.spacing.sm * (Omacontrol.SHORTCUTS.length - 1)) / Omacontrol.SHORTCUTS.length
+            Row {
+              anchors.fill: parent
+              spacing: 8
 
-      Repeater {
-        model: Omacontrol.SHORTCUTS
-
-        Item {
-          id: shortcut
-          required property var modelData
-          width: shortcuts.cellW
-          height: Commons.Style.space(48)
-
-          Plate {
-            anchors.fill: parent
-          }
-
-          HoverButton {
-            anchors.fill: parent
-            hint: Omacontrol.hint(shortcut.modelData.id)
-            onClicked: page.island.openOmacontrol(shortcut.modelData.id)
-
-            Txt {
-              icon: true
-              anchors.horizontalCenter: parent.horizontalCenter
-              anchors.top: parent.top
-              anchors.topMargin: Commons.Style.spacing.md
-              width: implicitWidth
-              font.pixelSize: Commons.Style.font.heading
-              text: Glyphs.glyph(shortcut.modelData.glyph)
-            }
-
-            Txt {
-              kind: "caption"
-              anchors.horizontalCenter: parent.horizontalCenter
-              anchors.bottom: parent.bottom
-              anchors.bottomMargin: Commons.Style.spacing.sm
-              width: Math.min(implicitWidth, parent.width - Commons.Style.spacing.md * 2)
-              horizontalAlignment: Text.AlignHCenter
-              text: shortcut.modelData.label
+              DelayStepper {
+                width: (parent.width - parent.spacing) / 2
+                height: parent.height
+                label: "Open delay"
+                from: 0; to: 600; step: 10
+                value: page.openDelay
+                onChanged: function(next) { page.commit({ openDelay: next }) }
+              }
+              DelayStepper {
+                width: (parent.width - parent.spacing) / 2
+                height: parent.height
+                label: "Close delay"
+                from: 50; to: 1500; step: 50
+                value: page.closeDelay
+                onChanged: function(next) { page.commit({ closeDelay: next }) }
+              }
             }
           }
         }
       }
-    }
 
-    Txt {
-      visible: page.own !== null
-      kind: "caption"
-      wrap: true
-      // opacity is the Txt default; a warning is drawn at full strength.
-      opacity: page.own !== null && page.own.warning === true ? 1 : 0.65
-      text: page.own === null ? "" : page.own.text + (page.own.command !== "" ? " " + page.own.command : "")
-      width: page.width
-    }
+      Face {
+        visible: page.hudWaiting
+        width: page.width
+        wrapMode: Text.WordWrap
+        maximumLineCount: 3
+        text: "Volume shows here once Omarchy's OSD is off (omarchy-plugin-disable omarchy.osd)."
+        color: Qt.rgba(1, 1, 1, 0.5)
+        font.pixelSize: 11
+      }
 
-    Txt {
-      visible: page.hudWaiting
-      kind: "caption"
-      wrap: true
-      text: "Volume shows here once Omarchy's OSD is off (omarchy-plugin-disable omarchy.osd)."
-      width: page.width
-    }
-
-    Txt {
-      visible: page.needsEntry
-      kind: "caption"
-      wrap: true
-      text: "Enable the Island plugin first: there is no settings entry to save to yet."
-      width: parent.width
-    }
-    }
-  }
-
-  // Overflow cue: a fade of the body surface at an edge with more content, hidden at
-  // the ends. Purely visual: it never takes input.
-  Rectangle {
-    id: topFade
-    anchors.top: parent.top
-    width: parent.width
-    height: page.fadeH
-    visible: !flick.atYBeginning
-    enabled: false
-    gradient: Gradient {
-      GradientStop { position: 0; color: Commons.Color.popups.background }
-      GradientStop { position: 1; color: Qt.alpha(Commons.Color.popups.background, 0) }
+      Face {
+        visible: page.needsEntry
+        width: page.width
+        wrapMode: Text.WordWrap
+        maximumLineCount: 3
+        text: "Enable the Island plugin first: there is no settings entry to save to yet."
+        color: Qt.rgba(1, 1, 1, 0.5)
+        font.pixelSize: 11
+      }
     }
   }
 
   Rectangle {
-    id: bottomFade
     anchors.bottom: parent.bottom
     width: parent.width
-    height: page.fadeH
+    height: 20
     visible: !flick.atYEnd
     enabled: false
     gradient: Gradient {
-      GradientStop { position: 0; color: Qt.alpha(Commons.Color.popups.background, 0) }
-      GradientStop { position: 1; color: Commons.Color.popups.background }
+      GradientStop { position: 0; color: Qt.rgba(0, 0, 0, 0) }
+      GradientStop { position: 1; color: "black" }
     }
   }
 }

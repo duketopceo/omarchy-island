@@ -17,7 +17,7 @@
 // is used. `moving: true` on the open timer means the pointer is still passing
 // (Intent.js), so the card waits instead of opening.
 
-var DEFAULTS = { openDelay: 140, closeDelay: 450, summonTimeout: 5000 }
+var DEFAULTS = { openDelay: 300, closeDelay: 100, summonTimeout: 5000 }
 var KEEP = -1
 // How soon the open timer looks again while the pointer is still moving.
 var INTENT_RECHECK = 40
@@ -32,7 +32,7 @@ function clampSettings(s) {
   s = s || {}
   return {
     openDelay: num(s.openDelay, DEFAULTS.openDelay, 0, 600),
-    closeDelay: num(s.closeDelay, DEFAULTS.closeDelay, 150, 1500),
+    closeDelay: num(s.closeDelay, DEFAULTS.closeDelay, 50, 1500),
     summonTimeout: DEFAULTS.summonTimeout
   }
 }

@@ -18,14 +18,17 @@ import "Fonts.js" as Fonts
 import "Tokens.js" as Tokens
 import "Motion.js" as Motion
 import "Shape.js" as Outline
+import "Notch.js" as Notch
 import "Edge.js" as Edge
 
-// One screen's island. The window is fixed at card size plus the Tokens window
-// margin and never resizes. The input mask is the hot zone: a separate, non-animating item whose
-// rectangle changes only when Hover.js commits a state change (KTD2). The one
-// always-enabled HoverHandler lives on it; the timers re-read it when they fire
-// (KTD3). Hover.js owns every open/close rule; this file feeds it events and
-// runs the one timer it asks for.
+// One screen's island. The window is fixed at card size plus the Zone slop and
+// never resizes; it is anchored at the true screen center, flush with the top
+// edge (the camera on a notched MacBook). The input mask is the hot zone: a
+// separate, non-animating item whose rectangle changes only when Hover.js
+// commits a state change. The one HoverHandler lives on it; Hover.js owns every
+// open/close rule and this file feeds it events and runs its one timer. The
+// body is Boring Notch's shape on a black fill: exactly the camera when idle,
+// ears for live activity, the open card dropping from it on hover or click.
 PanelWindow {
   id: win
 
@@ -42,6 +45,9 @@ PanelWindow {
   screen: modelData
   color: "transparent"
   anchors.top: true
+  anchors.left: true
+  margins.left: win.leftMargin
+  margins.top: 0
   exclusionMode: ExclusionMode.Ignore
   WlrLayershell.namespace: "omarchy-island"
   WlrLayershell.layer: win.windowLayer
@@ -49,21 +55,64 @@ PanelWindow {
 
   // ---- state ----
   property var model: Hover.initial()
-  // The card's page (Pages.js); every open starts on Home unless a summon names one.
-  property string page: "home"
+  // The card's page (Pages.js); every open starts on Music unless a summon names one.
+  property string page: "music"
   // The chip row and More list, frozen at each commit so nothing moves under
   // the pointer while the card is open (pages plan KTD3).
-  property var chips: Pages.chips({}, {})
+  property var chips: Pages.chips(win.island ? win.island.pageAvail : ({}), win.island ? win.island.pageLive : ({}))
   readonly property bool cardShown: Hover.cardShown(win.model)
   readonly property string zone: Hover.zoneFor(win.model)
-  // Recent pointer motion inside the hot zone, for the hover-intent check on
-  // the open timer (Intent.js). Hot-zone coordinates shift when the zone
-  // commits, so the samples start over then, and on leave.
+  // Recent pointer motion on the bar pill, for the hover-intent check on the
+  // open timer (Intent.js). Bar-widget coordinates; cleared when the zone
+  // commits and on leave.
   property var motion: []
+
+  // ---- hover and pointer motion ----
+  // One surface: the hot zone itself (the notch when closed, the card while
+  // open). A leave waits 60 ms and is dropped if the pointer came back, so a
+  // crossing that briefly leaves the mask never closes or re-arms.
+  property bool anyHover: false
+  function syncHover() {
+    var h = hoverHandler.hovered
+    if (h) leaveBeat.stop()
+    if (h === win.anyHover) return
+    if (!h) {
+      if (win.cardShown) leaveBeat.restart()
+      else win.dropHover()
+      return
+    }
+    win.anyHover = true
+    win.send("enter")
+  }
+  Timer {
+    id: leaveBeat
+    interval: 60
+    onTriggered: {
+      if (hoverHandler.hovered || !win.anyHover) return
+      win.dropHover()
+    }
+  }
+  function dropHover() {
+    win.anyHover = false
+    win.motion = []
+    win.send("leave")
+  }
+  // Samples only while arming: the one state whose timer reads them.
+  function trackMotion(x, y) {
+    if (win.model.state === "arming") win.motion = Intent.add(win.motion, x, y, Date.now())
+  }
+  readonly property int leftMargin: Geom.centeredLeft(win.winSize.width, win.screen ? win.screen.width : win.winSize.width)
   onZoneChanged: win.motion = []
   onCardShownChanged: {
-    if (!win.cardShown) { win.hold.ids = []; win.page = "home"; win.pageWait = false }
-    else { win.zoneCardH = win.geom.card.height; win.zoneFresh = true; win.shownPage = win.page }
+    if (!win.cardShown) {
+      win.hold.ids = []
+      win.page = "music"
+      win.chips = Pages.chips(win.island ? win.island.pageAvail : ({}), win.island ? win.island.pageLive : ({}), win.page)
+    } else {
+      win.zoneCardH = win.geom.card.height
+      win.zoneCardW = win.geom.card.width
+      win.zoneFresh = true
+    }
     if (win.island) win.island.refreshOpened()
     win.refreshAlert()
     if (win.cardShown) Qt.callLater(win.commitCard)
@@ -81,24 +130,46 @@ PanelWindow {
   // to a short Home page cannot leave the pointer outside the zone. Neither
   // is bound to live data.
   property int cardH: win.geom.card.height
+  property int cardW: win.geom.card.width
+  property string cardSurface: "home"
   property int cardRows: 2
   property int zoneCardH: win.geom.card.height
+  property int zoneCardW: win.geom.card.width
   property bool zoneFresh: true
+  readonly property string timerPhase: win.island && win.island.timerState ? String(win.island.timerState.phase || "idle") : "idle"
+  readonly property bool recordingActive: win.island ? win.island.recordingActive === true : false
+  function surfaceFor(page) {
+    if (page === "music") return "home"
+    if (page === "timer") return win.timerPhase === "idle" ? "timerSetup" : "timer"
+    if (page === "recording") return win.recordingActive ? "screenrecording" : "home"
+    return "utility"
+  }
   function commitCard() {
     if (!win.cardShown) return
     var avail = win.island ? win.island.pageAvail : ({})
-    // A chip frozen in the row still opens its page (its empty state) after
-    // its backend goes away; IPC and stale pages fall back to Home.
-    var frozen = win.chips.chips.indexOf(win.page) >= 0 || win.chips.more.indexOf(win.page) >= 0
+    // A tab frozen in the row still opens its page (its empty state) after
+    // its backend goes away; IPC and stale pages fall back to the first
+    // available page.
+    var frozen = win.chips.chips.indexOf(win.page) >= 0 || win.chips.more.indexOf(win.page) >= 0 ||
+                 win.page === "timer" || win.page === "recording"
     var page = frozen ? win.page : Pages.reachable(win.page, avail)
     win.chips = Pages.chips(avail, win.island ? win.island.pageLive : ({}), page)
     if (page !== win.page) { win.page = page; return }   // onPageChanged commits again
-    var rows = card.countFor(page)
-    var h = Math.min(win.geom.card.height, card.heightFor(page, rows))
+    var surface = win.surfaceFor(page)
+    var rows = surface === "utility" ? card.countFor(page) : 0
+    var legacyH = surface === "utility" ? card.heightFor(page, rows) : 0
+    var spec = Notch.expanded(win.geom, surface, {
+      screenWidth: win.screen ? win.screen.width : 0,
+      height: legacyH
+    })
+    var h = Math.min(win.geom.card.height, surface === "utility" ? legacyH : spec.height)
+    var w = spec.width
     win.cardRows = rows
-    win.pageSwapPrep(win.cardH, h)
     win.cardH = h
+    win.cardW = w
+    win.cardSurface = surface
     win.zoneCardH = win.zoneFresh ? h : Math.max(win.zoneCardH, h)
+    win.zoneCardW = win.zoneFresh ? w : Math.max(win.zoneCardW, w)
     win.zoneFresh = false
   }
   // Set while this window is being destroyed, so the root's aggregate
@@ -124,19 +195,13 @@ PanelWindow {
   readonly property var screenInfo: Screens.describe(win.screen, win.monitor ? win.monitor.lastIpcObject : null)
   readonly property var geom: Geom.compute(win.island ? win.island.probe : null, win.screenInfo,
                                           win.island ? win.island.cameraWidth : 0)
-  // The hot-zone frame (Zone.js, unchanged) and the real window: card size plus
-  // the Tokens window margin (KTD5), so ears and the open overshoot are never
-  // cut. The zone is centred in the window, so its rectangles shift by zoneDX.
+  // The hot-zone frame (Zone.js) is the window itself: card size plus the
+  // Zone slop on both sides and below, big enough for the ears and the open
+  // spring's overshoot. The body is centred in it and flush with its top.
   readonly property var zoneWin: Zone.windowSize(win.geom)
-  readonly property var margin: Tokens.windowMargin()
-  // Capsule screens detach the body from the top edge; cutout screens fuse it.
-  readonly property int topInset: win.geom.hasCutout ? win.margin.top.cutout : win.margin.top.capsule
-  readonly property var winSize: ({
-    width: Math.max(win.zoneWin.width, win.geom.card.width + 2 * win.margin.side),
-    height: Math.max(win.zoneWin.height, win.geom.card.height + win.topInset + win.margin.bottom)
-  })
-  readonly property int zoneDX: Math.round((win.winSize.width - win.zoneWin.width) / 2)
-  function shifted(r) { return { x: r.x + win.zoneDX, y: r.y, width: r.width, height: r.height } }
+  readonly property var winSize: win.zoneWin
+  readonly property int zoneDX: 0
+  function shifted(r) { return { x: r.x, y: r.y, width: r.width, height: r.height } }
 
   // ---- presentation (KTD2, KTD4-KTD7) ----
   // The alert this window shows now, or null; gated per window so an alert
@@ -164,17 +229,23 @@ PanelWindow {
   }
   onModelChanged: win.refreshAlert()
 
-  readonly property bool hasSecond: win.layout.second !== null
-  readonly property bool bubbleShown: Presentation.bubbleVisible(win.hasSecond, win.alertShown !== null, win.cardShown)
-  readonly property string mode: win.cardShown ? "expanded" : (win.alertShown !== null ? "alert" : (win.bubbleShown ? "split" : "compact"))
+  readonly property string mode: win.cardShown ? "expanded" : (win.alertShown !== null ? "alert" : "compact")
   readonly property bool notch: Presentation.surface(win.geom.hasCutout, win.mode) === "notch"
   readonly property int dotCount: (win.island && win.island.micInUse ? 1 : 0) + (win.island && win.island.cameraInUse ? 1 : 0)
   // The compact target: a discrete size from the content, never the animating
   // width, so the hot zone only moves when content or state commits (KTD2).
-  readonly property var target: Presentation.compact(win.geom, pill.wantEar,
-    { bubble: win.bubbleShown, dots: win.dotCount, media: win.mediaTop, screenWidth: win.screen ? win.screen.width : 0 })
-  readonly property var alertSize: Presentation.alertSize(win.geom)
-  readonly property var zoneRaw: Zone.rect(win.zone, win.geom, win.target, win.zoneCardH)
+  readonly property var target: Notch.compact(win.geom, {
+    kind: win.layout.top ? String(win.layout.top.id || "") : "",
+    timerLabel: win.layout.top ? String(win.layout.top.text || "") : "",
+    dots: win.dotCount,
+    screenWidth: win.screen ? win.screen.width : 0
+  })
+  readonly property var alertSize: Presentation.alertSize(win.geom,
+    win.alertHeld ? String(win.alertHeld.kind || "") : "",
+    { screenWidth: win.screen ? win.screen.width : 0 })
+  readonly property var zoneRaw: Zone.rect(win.zone, win.geom, win.target, win.zoneCardH, win.zoneCardW)
+  // The hot zone is always active: the notch itself when closed (hover and
+  // click open it), the card while open. The window is not resized for it.
   readonly property var zoneRect: win.shifted(win.zoneRaw)
 
   // ---- media on top: album art tint (R13) ----
@@ -183,48 +254,38 @@ PanelWindow {
   // media activity's wherever it sits in the layout.
   readonly property var mediaAct: win.island ? win.island.mediaActivity : null
   readonly property bool musicOpen: win.cardShown && win.page === "music" && win.mediaAct !== null
+  onTimerPhaseChanged: if (win.cardShown && win.page === "timer") Qt.callLater(win.commitCard)
+  onRecordingActiveChanged: {
+    if (!win.cardShown) return
+    if (win.page === "recording" && !win.recordingActive) win.page = "music"
+    else if (win.page === "recording") Qt.callLater(win.commitCard)
+  }
   readonly property string mediaArt: win.mediaTop ? String(win.layout.top.art || "")
     : (win.musicOpen ? String(win.mediaAct.art || "") : "")
   function pickTint(colors, surface, fallback) {
     var c = Tint.pick(colors, { r: surface.r, g: surface.g, b: surface.b })
     return c ? Qt.rgba(c.r, c.g, c.b, 1) : fallback
   }
-  // Most saturated art color that reads on the card, else the theme accent;
-  // and the same pick against the black notch pill, else the pill's text color.
+  // Most saturated art color that reads on the card, else the theme accent.
   readonly property color mediaTint: win.pickTint(artTint.colors, Commons.Color.popups.background, Commons.Color.accent)
-  readonly property color mediaPillTint: win.pickTint(artTint.colors, Qt.rgba(0, 0, 0, 1), win.pillText)
-  // Pill text on the black notch surface: the theme's popup text when it reads
-  // on black, else the theme background (light themes).
-  readonly property color pillText: !win.geom.hasCutout ? Commons.Color.popups.text
-    : (Presentation.textOnBlack(Commons.Color.popups.text, Commons.Color.popups.background) === "text"
-       ? Commons.Color.popups.text : Commons.Color.popups.background)
-
-  // ---- background blur (KTD9) ----
-  // `glass` lowers the capsule surface alpha to the Edge.js floor so a compositor
-  // blur rule can show through. Cutout screens stay opaque. Island never reads
-  // or writes Hyprland config; the rule is documented in the README.
-  readonly property real surfaceAlpha: Edge.surfaceAlpha(win.island && win.island.settings ? win.island.settings.glass === true : false,
-                                                        win.geom.hasCutout)
 
   // ---- edge light (KTD10, R20) ----
-  // Edge.js maps the top activity, the working-agent count and the newest alert id
-  // to off, breathe, fill or sweep. Re-evaluated only when one of those inputs
-  // changes (edgeKey), so an off light costs nothing.
+  // Edge.js maps the top activity and the newest alert id to off, fill or
+  // sweep. Re-evaluated only when one of those inputs changes (edgeKey), so an
+  // off light costs nothing.
   readonly property bool reduceMotion: Commons.Style.duration(1) === 0
-  readonly property var edgeTimerProgress: win.island ? Edge.timerProgress(win.island.timerModel, win.island.timerNow) : null
   readonly property var edgeTop: {
     var top = win.layout.top
     if (top === null) return null
-    var p = top.id === "timer" ? win.edgeTimerProgress : top.progress
+    var p = top.progress
     return { id: top.id, progress: typeof p === "number" ? Math.round(p * 100) / 100 : undefined }
   }
-  readonly property int edgeWorking: win.island && win.island.agentCounts ? win.island.agentCounts.working : 0
   readonly property int edgeAlertId: win.island && win.island.alertModel && win.island.alertModel.current ? win.island.alertModel.current.id : 0
   readonly property bool edgeEnabled: win.island && win.island.settings ? win.island.settings.edgeLight !== false : true
-  readonly property string edgeKey: (win.edgeTop ? win.edgeTop.id + ":" + win.edgeTop.progress : "-") + "|" + win.edgeWorking + "|" + win.edgeAlertId + "|" + win.edgeEnabled
+  readonly property string edgeKey: (win.edgeTop ? win.edgeTop.id + ":" + win.edgeTop.progress : "-") + "|" + win.edgeAlertId + "|" + win.edgeEnabled
   property var edge: ({ mode: "off", progress: 0, alertId: 0 })
   function refreshEdge() {
-    var r = Edge.step({ top: win.edgeTop, working: win.edgeWorking, alertId: win.edgeAlertId,
+    var r = Edge.step({ top: win.edgeTop, alertId: win.edgeAlertId,
                         prevAlertId: win.edge.alertId, enabled: win.edgeEnabled })
     win.edge = r
     if (r.mode === "sweep") sweepEnd.restart()
@@ -236,63 +297,44 @@ PanelWindow {
     interval: 700
     onTriggered: win.refreshEdge()
   }
-  // Drawn on the compact family (pill, split, alert), never on the open card, and not under fullscreen.
+  // Drawn on the compact family (pill, alert), never on the open card, and not under fullscreen.
   readonly property bool edgeVisible: win.edge.mode !== "off" && win.slot !== "card" && !win.fullscreenNow
 
   // ---- one morphing body (KTD5) ----
   // Compact, alert and card are one shape. Its width and height are two springs
   // (Motion.js), stepped by the one FrameAnimation below, which runs only while
-  // unsettled. `slot` is the surface the body is sized for; the card and alert
-  // content take their opacity from `contentOn`, which opens once the body is
-  // near-settled (Motion.nearSettled). Every retarget keeps the current value
-  // and velocity, so an interrupt never restarts from rest.
+  // unsettled. `slot` is the surface the body is sized for. Content fades in
+  // with the shape while the body clips it, so an open never waits on a settled
+  // body or lands as a second, delayed animation. Every retarget keeps the
+  // current value and velocity, so an interrupt never restarts from rest.
   readonly property var want: ({
     slot: win.mode === "expanded" ? "card" : (win.mode === "alert" ? "alert" : "pill"),
-    w: win.mode === "expanded" ? win.geom.card.width : (win.mode === "alert" ? win.alertSize.width : win.target.width),
+    w: win.mode === "expanded" ? win.cardW : (win.mode === "alert" ? win.alertSize.width : win.target.width),
     h: win.mode === "expanded" ? win.cardH : (win.mode === "alert" ? win.alertSize.height : win.target.height)
   })
   onWantChanged: win.morph()
 
   property string slot: "pill"
-  property string bodySlot: "pill"      // the slot the body colour follows (flips when the spring starts)
-  property bool contentOn: true
-  property bool pillOn: true
   property bool unsettled: false
   property real bodyW: 0
   property real bodyH: 0
   property var spring: ({ w: { x: 0, v: 0, target: 0 }, h: { x: 0, v: 0, target: 0 }, preset: Motion.preset("resize") })
   property var last: null
-  property var pending: null
   // The last alert, kept while its content fades out after the alert ends.
   property var alertHeld: null
   onAlertShownChanged: if (win.alertShown) win.alertHeld = win.alertShown
-  // The page the card is showing, which trails win.page through a page change
-  // (old page out, resize, new page in). Both pages keep the larger layout
-  // height until the new page is revealed.
-  property string shownPage: "home"
-  property bool pageWait: false
-  property bool shrinkHold: false
-  property int pageFromH: 0
-  readonly property int layoutH: win.pageWait ? Math.max(win.cardH, win.pageFromH) : win.cardH
-  readonly property bool bodyNotch: win.geom.hasCutout && win.bodySlot === "pill"
+  // The card keeps the target page's layout when growing. While shrinking it
+  // follows the animating body, so the departing page is clipped smoothly
+  // instead of jumping to the new height on its first frame.
+  readonly property int layoutH: Math.max(win.cardH, Math.ceil(win.bodyH))
 
   function initBody() {
     var w = win.want
     win.last = w
     win.slot = w.slot
-    win.bodySlot = w.slot
     win.spring = { w: { x: w.w, v: 0, target: w.w }, h: { x: w.h, v: 0, target: w.h }, preset: Motion.preset("resize") }
     win.bodyW = w.w
     win.bodyH = w.h
-  }
-
-
-  // Wait `ms`, then run the spring (the content-out step before a close, the
-  // old page out before a shrink).
-  function waitThen(w, name, ms) {
-    win.pending = { w: w, name: name, ms: ms }
-    leaveTimer.interval = Commons.Style.duration(ms)
-    leaveTimer.restart()
   }
 
   function morph() {
@@ -300,41 +342,25 @@ PanelWindow {
     var w = win.want
     var prev = win.last
     if (w.slot === prev.slot && w.w === prev.w && w.h === prev.h) return
-    var held = win.pending
     win.last = w
-    leaveTimer.stop()
-    win.pending = null
     var name
     if (w.slot !== prev.slot) {
       win.slot = w.slot
-      win.contentOn = false
-      if (w.slot === "alert" || prev.slot === "alert") win.pillOn = false
       name = w.slot === "pill" ? "close" : (prev.slot === "alert" ? "resize" : "open")
-      // Close: content leaves first (90 ms), then the close spring (R5).
-      if (w.slot === "pill" && prev.slot !== "pill") { win.waitThen(w, name, 90); return }
-    } else if (held) {
-      win.waitThen(w, held.name, held.ms)
-      return
-    } else if (win.shrinkHold) {
-      win.shrinkHold = false
-      win.waitThen(w, "resize", Motion.SNAP_MS)
-      return
     } else {
-      name = win.contentOn ? "resize" : win.spring.preset.name
+      name = win.unsettled ? win.spring.preset.name : "resize"
     }
     win.startBody(w, name)
   }
 
   function startBody(w, name) {
     var st = win.spring
-    win.bodySlot = w.slot
     if (win.reduceMotion) {
       // Reduce motion: an instant set, nothing drawn in between.
       win.spring = { w: { x: w.w, v: 0, target: w.w }, h: { x: w.h, v: 0, target: w.h }, preset: st.preset }
       win.bodyW = w.w
       win.bodyH = w.h
       win.unsettled = false
-      win.reveal()
       return
     }
     win.spring = { w: Motion.retarget(st.w, w.w), h: Motion.retarget(st.h, w.h), preset: Motion.preset(name) }
@@ -343,8 +369,12 @@ PanelWindow {
 
   function tick(dt) {
     var st = win.spring
-    st.w = Motion.step(st.w, dt, st.preset)
-    st.h = Motion.step(st.h, dt, st.preset)
+    // A frame clock that paused while the body was at rest can report a large
+    // gap. Cap the step at two 60 Hz frames so motion always starts visibly
+    // from its current point instead of teleporting on the first frame.
+    var frame = Math.max(0, Math.min(dt, 0.033))
+    st.w = Motion.step(st.w, frame, st.preset)
+    st.h = Motion.step(st.h, frame, st.preset)
     win.bodyW = Math.max(0, st.w.x)
     win.bodyH = Math.max(0, st.h.x)
     if (Motion.settled(st.w) && Motion.settled(st.h)) {
@@ -353,38 +383,6 @@ PanelWindow {
       win.bodyW = st.w.x
       win.bodyH = st.h.x
       win.unsettled = false
-      win.reveal()
-    } else if ((!win.contentOn || win.pageWait) && Motion.nearSettled(st.w) && Motion.nearSettled(st.h)) {
-      win.reveal()
-    }
-  }
-
-  function reveal() {
-    win.contentOn = true
-    win.pillOn = win.slot !== "alert"
-    if (win.pageWait) { win.pageWait = false; win.shownPage = win.page }
-  }
-
-  // Called by commitCard before cardH changes. A page change on an open card
-  // fades the old page out and holds the new one until the body is near-settled;
-  // a shorter new page also waits for the old one to leave before the resize.
-  function pageSwapPrep(oldH, newH) {
-    if (win.shownPage === win.page) return
-    if (win.pageWait) { win.pageFromH = Math.max(win.pageFromH, oldH); win.shrinkHold = false; return }
-    if (win.slot !== "card" || newH === oldH) { win.shownPage = win.page; return }
-    win.pageFromH = oldH
-    win.pageWait = true
-    win.shownPage = ""
-    win.shrinkHold = newH < oldH
-  }
-
-  Timer {
-    id: leaveTimer
-    interval: 90 // always overwritten by waitThen() before it starts
-    onTriggered: {
-      var p = win.pending
-      win.pending = null
-      if (p) win.startBody(p.w, p.name)
     }
   }
 
@@ -422,14 +420,14 @@ PanelWindow {
   mask: Region { item: hotZone }
 
   // ---- event plumbing ----
-  // A compact click on the pill or bubble showing `activity`. A notification
-  // banner opens the Inbox page; a refused click (fullscreen) must not leave
-  // the next open on Inbox.
+  // A compact click on the pill showing `activity`: media opens Music, other
+  // activities open the default page. A refused click (fullscreen) must not
+  // leave the next open on that page.
   function clickOpening(activity) {
-    var inbox = !!activity && activity.id === "notification"
-    if (inbox) win.page = "inbox"
+    var target = Presentation.splitTarget(activity)
+    if (target !== "") win.page = target
     win.send("click")
-    if (inbox && !win.cardShown) win.page = "home"
+    if (target !== "" && !win.cardShown) win.page = "music"
   }
 
   function send(event) {
@@ -449,38 +447,35 @@ PanelWindow {
     id: hoverTimer
     interval: 1000 // always overwritten by send() before it starts
     repeat: false
-    onTriggered: win.send({ type: "timer", hovered: hoverHandler.hovered,
+    onTriggered: win.send({ type: "timer", hovered: win.anyHover,
                             moving: Intent.moving(win.motion, Date.now()) })
   }
 
   // IPC entry points (the root picks the window).
   function summon(pageId) {
     // A named page resolves against what exists now (unknown or unavailable
-    // names open Home); no name keeps the page the card was on.
+    // names open the first available page); no name keeps the page the card
+    // was on.
     if (String(pageId === null || pageId === undefined ? "" : pageId) !== "")
       win.page = Pages.reachable(pageId, win.island ? win.island.pageAvail : ({}))
     win.send("summon")
     // A refused summon (fullscreen) must not leave the next open on that page.
-    if (!win.cardShown) win.page = "home"
+    if (!win.cardShown) win.page = "music"
   }
   function closeByIpc() { win.send("ipcClose") }
   function focusCard() { win.send("focus") }
-  // Drop keyboard focus but keep the card open, so a dictation paste lands in
-  // the window the owner was typing in (KTD4).
-  function unfocus() { win.send("unfocus") }
 
   function snapshot() {
-    // The reply keeps the hot-zone frame (Zone.js), so IPC consumers see the same numbers as before.
+    // The reply keeps the hot-zone frame (Zone.js), which is now the window.
     var s = Zone.snapshot(win.screen.name, win.model, win.zoneRaw)
     s.zone = win.zone
     s.hidden = win.fullscreenNow
-    s.origin = { x: win.screen.x + (win.screen.width - win.zoneWin.width) / 2, y: win.screen.y }
+    s.origin = { x: win.screen.x + win.leftMargin, y: win.screen.y }
     s.window = win.zoneWin
-    s.pillRect = Zone.rect("pill", win.geom)
-    s.cardRect = Zone.rect("card", win.geom, null, win.zoneCardH)
+    s.pillRect = { x: Math.round((win.zoneWin.width - win.target.width) / 2), y: 0,
+                   width: win.target.width, height: win.target.height }
+    s.cardRect = Zone.rect("card", win.geom, null, win.zoneCardH, win.zoneCardW)
     s.mediaTint = win.mediaTop || win.musicOpen ? String(win.mediaTint) : ""
-    var pin = card.pinCenter()
-    s.pinCenter = { x: pin.x - win.zoneDX, y: pin.y }
     s.page = win.page
     s.chips = win.chips.chips
     s.more = win.chips.more
@@ -488,7 +483,13 @@ PanelWindow {
     s.second = win.layout.second ? win.layout.second.id : ""
     s.held = win.hold.ids
     s.presentation = { mode: win.mode, surface: win.notch ? "notch" : "theme", pillWidth: win.target.width,
-                       earWidth: win.target.earWidth, bubble: win.bubbleShown }
+                       earWidth: win.target.earWidth, cardSurface: win.cardSurface,
+                       cardWidth: win.cardW, cardHeight: win.cardH }
+    s.notch = { hasCutout: win.geom.hasCutout, width: win.geom.cameraWidth,
+                height: win.geom.compactHeight, cutoutHeight: win.geom.cutoutHeight,
+                cardWidth: win.cardW, cardHeight: win.cardH,
+                baseWidth: Notch.baseWidth(win.geom), compactKind: win.layout.top ? win.layout.top.id : "",
+                topRadius: body.topR, bottomRadius: body.bottomR }
     s.alert = win.alertShown ? { kind: win.alertShown.kind, title: win.alertShown.title } : null
     return s
   }
@@ -513,14 +514,14 @@ PanelWindow {
 
     HoverHandler {
       id: hoverHandler
-      onHoveredChanged: {
-        if (!hovered) win.motion = []
-        win.send(hovered ? "enter" : "leave")
-      }
-      // Motion samples only while arming: that is the one state whose timer
-      // reads them, so an open card costs nothing per pointer move.
-      onPointChanged: if (hovered && win.model.state === "arming")
-        win.motion = Intent.add(win.motion, point.position.x, point.position.y, Date.now())
+      onHoveredChanged: win.syncHover()
+      onPointChanged: if (point) win.trackMotion(point.position.x, point.position.y)
+    }
+
+    // A click on the closed notch opens the card (Boring Notch: tap to open).
+    TapHandler {
+      enabled: !win.cardShown
+      onTapped: win.clickOpening(win.layout.top)
     }
 
     // File drops on the pill (KTD12). Accepts any drag over the hot zone and
@@ -549,65 +550,61 @@ PanelWindow {
       readonly property string uiFont: Fonts.family(win.island && win.island.settings ? win.island.settings.sansFont !== false : true,
                                                     Commons.Style.font.family, Qt.fontFamilies())
 
-      // The one body. Its size comes from the springs above; there is no
-      // clip, because content only shows once the body has settled.
+      // Reads the track art's colors. Outside the body, which hides at rest,
+      // because a Canvas that is not visible never paints: the bar pill's tint
+      // needs it while the card is closed. Almost transparent (ArtTint.qml).
+      ArtTint {
+        id: artTint
+        x: (stage.width - width) / 2
+        y: 0
+        source: win.mediaArt
+      }
+
+      // The one body. Its size comes from the springs above. Content fades in
+      // and out while this rectangle clips it, so it never paints outside the
+      // growing or shrinking notch.
       Item {
         id: body
-        x: (stage.width - width) / 2
-        y: win.topInset
+        clip: true
+        x: Math.round((stage.width - width) / 2)
+        y: 0
         width: win.bodyW
         height: win.bodyH
-        readonly property real cornerR: Tokens.radius(body.height)
-
-        // Reads the track art's colors; hidden under the background below.
-        ArtTint {
-          id: artTint
-          source: win.mediaArt
+        // DynamicNotch radii: closed compact radius follows the notch height;
+        // open surfaces use their own larger top/bottom corners.
+        readonly property real open: win.slot === "card"
+          ? Math.max(0, Math.min(1, (height - win.geom.compactHeight) / Math.max(1, win.cardH - win.geom.compactHeight)))
+          : 0
+        readonly property var surfaceRadii: {
+          var k = win.cardSurface
+          var spec = Notch.SURFACES[k] || Notch.SURFACES.home
+          return { top: spec.top, bottom: spec.bottom }
         }
+        readonly property real closedTop: Math.max(0, win.geom.compactHeight / 3 - 4)
+        readonly property real closedBottom: win.geom.compactHeight / 3
+        readonly property real targetTop: win.slot === "card" ? surfaceRadii.top : closedTop
+        readonly property real targetBottom: win.slot === "card" ? surfaceRadii.bottom : closedBottom
+        readonly property real topR: win.geom.hasCutout ? closedTop + (targetTop - closedTop) * open
+                                                        : Tokens.radius(height)
+        readonly property real bottomR: win.geom.hasCutout ? closedBottom + (targetBottom - closedBottom) * open
+                                                           : Tokens.radius(height)
 
-        // The outline (Shape.js): concave ears and a flat top on a cutout
-        // screen, a four-corner capsule otherwise. Pure black on a notch
-        // screen's compact pill so it merges with the camera cutout (KTD4).
+        // The outline: Boring Notch's NotchShape on pure black in every state.
+        // On a notched screen the flat top edge sits flush on the camera
+        // cutout and the body is the same black, so it merges into the notch.
         Shape {
           id: outline
-          readonly property var g: Outline.build(body.width, body.height, body.cornerR,
-                                                 Tokens.EAR_MAX, win.geom.hasCutout)
+          readonly property var g: Outline.build(body.width, body.height, body.topR, body.bottomR)
           readonly property string fillPath: Outline.svg(outline.g.fill)
-          readonly property string rimPath: win.geom.hasCutout ? Outline.svg(outline.g.rim) : outline.fillPath
-          x: -outline.g.inset
+          x: 0
+          y: 0
+          width: body.width
+          height: body.height
           preferredRendererType: Shape.CurveRenderer
 
           ShapePath {
-            fillColor: win.bodyNotch ? Qt.rgba(0, 0, 0, 1)
-                       : (win.surfaceAlpha < 1 ? Qt.alpha(Commons.Color.popups.background, win.surfaceAlpha) : Commons.Color.popups.background)
+            fillColor: Qt.rgba(0, 0, 0, 1)
             strokeWidth: -1
-            Behavior on fillColor { ColorAnimation { duration: Commons.Style.duration(160) } }
-            PathSvg { path: outline.fillPath }
-          }
-          ShapePath {
-            fillColor: "transparent"
-            strokeColor: Commons.Color.popups.border
-            strokeWidth: win.bodyNotch ? -1 : Commons.Style.normalBorderWidth
-            PathSvg { path: outline.rimPath }
-          }
-        }
-
-        // The open Now Playing card is washed with the art color, strongest at
-        // the top. Only when art colors were read, never the bare theme accent.
-        Shape {
-          x: -outline.g.inset
-          preferredRendererType: Shape.CurveRenderer
-          opacity: win.mode === "expanded" && win.musicOpen && artTint.colors.length > 0 ? 1 : 0
-          visible: opacity > 0.01
-          Behavior on opacity { NumberAnimation { duration: Commons.Style.duration(240) } }
-
-          ShapePath {
-            strokeWidth: -1
-            fillGradient: LinearGradient {
-              x1: 0; y1: 0; x2: 0; y2: body.height
-              GradientStop { position: 0.0; color: Qt.alpha(win.mediaTint, 0.26) }
-              GradientStop { position: 1.0; color: Qt.alpha(win.mediaTint, 0.06) }
-            }
             PathSvg { path: outline.fillPath }
           }
         }
@@ -618,65 +615,69 @@ PanelWindow {
           y: 0
           width: win.target.width
           height: win.target.height
-          opacity: win.pillOn ? 1 : 0
+          opacity: win.slot === "pill" ? 1 : 0
           visible: opacity > 0.01
           now: win.island ? win.island.now : new Date()
           earWidth: win.target.earWidth
           textWidth: win.target.textWidth
           dotSlot: win.target.dotSlot
           cameraWidth: win.geom.cameraWidth
-          textColor: win.notch ? win.pillText : Commons.Color.popups.text
-          // On the black notch pill the art color is picked against black.
-          tint: win.notch ? win.mediaPillTint : win.mediaTint
+          hasCutout: win.geom.hasCutout
           topActivity: win.layout.top
-          dnd: win.island ? win.island.dndOn : false
-          unread: win.island ? win.island.messages.live === true : false
-          weather: win.island ? win.island.pillWeather : ""
+          artColors: artTint.colors
+          tint: win.mediaTint
           micInUse: win.island ? win.island.micInUse : false
           cameraInUse: win.island ? win.island.cameraInUse : false
-          Behavior on opacity { NumberAnimation { duration: Commons.Style.duration(win.pillOn ? 120 : 90) } }
+          Behavior on opacity {
+            NumberAnimation { duration: Commons.Style.duration(win.slot === "pill" ? 160 : 110); easing.type: Easing.OutCubic }
+          }
         }
 
         AlertView {
           x: (body.width - width) / 2
           width: win.alertSize.width
           height: win.alertSize.height
-          opacity: win.slot === "alert" && win.contentOn ? 1 : 0
+          opacity: win.slot === "alert" ? 1 : 0
           visible: opacity > 0.01
           alert: win.alertHeld
-          Behavior on opacity { NumberAnimation { duration: Commons.Style.duration(win.contentOn ? 120 : 90) } }
+          Behavior on opacity {
+            NumberAnimation { duration: Commons.Style.duration(win.slot === "alert" ? 160 : 110); easing.type: Easing.OutCubic }
+          }
         }
 
         Card {
           id: card
           x: (body.width - width) / 2
-          y: win.geom.compactHeight
-          width: win.geom.card.width
-          // Live: the page row follows the body's bottom edge. The pages keep
-          // the fixed layout height below, so nothing reflows per frame.
-          height: Math.max(0, body.height - win.geom.compactHeight)
+          y: 0
+          width: win.cardW
+          // The card owns the whole open body. Home and DynamicNotch surfaces
+          // are full-bleed below the notch; utility pages keep their tab header.
+          height: Math.max(0, body.height)
           layoutH: win.layoutH
           band: win.geom.compactHeight
+          cameraWidth: win.geom.cameraWidth
+          cornerTop: body.topR
+          cornerBottom: body.bottomR
           maxHeight: win.geom.card.height
           maxRows: win.cardRows
-          opacity: win.slot === "card" && win.contentOn ? 1 : 0
+          surface: win.cardSurface
+          mediaActivity: win.mediaAct
+          opacity: win.slot === "card" ? 1 : 0
           visible: opacity > 0.01
           now: win.island ? win.island.now : new Date()
           page: win.page
-          shownPage: win.shownPage
           chips: win.chips.chips
-          moreList: win.chips.more
-          pinned: win.model.pinned
           island: win.island
           tint: win.mediaTint
           onAct: function(id, action, value) { if (win.island) win.island.act(id, action, value) }
           onPageSelected: function(id) { win.page = id }
-          onPinClicked: win.send(win.model.pinned ? "unpin" : "pin")
           onCardClicked: win.send("cardClick")
           onHoldStart: win.send("holdStart")
           onHoldEnd: win.send("holdEnd")
 
-          Behavior on opacity { NumberAnimation { duration: Commons.Style.duration(win.contentOn ? 120 : 90) } }
+          Behavior on opacity {
+            NumberAnimation { duration: Commons.Style.duration(win.slot === "card" ? 180 : 120); easing.type: Easing.OutCubic }
+          }
         }
 
         // Edge light (R20): a 2 px line along the body's bottom edge, inside the rim,
@@ -685,9 +686,9 @@ PanelWindow {
         Item {
           id: edgeLine
           readonly property real rim: Commons.Style.normalBorderWidth
-          readonly property real run: Math.max(0, body.width - 2 * body.cornerR)
+          readonly property real run: Math.max(0, body.width - 2 * body.bottomR)
           readonly property real sweepLen: 96   // sweep segment length in px (12 * 8)
-          x: body.cornerR
+          x: body.bottomR
           y: body.height - height - rim - 1
           width: run
           height: Tokens.EDGE_LIGHT_H
@@ -733,32 +734,7 @@ PanelWindow {
           }
         }
 
-        // A click on the compact pill opens the card without pinning; the
-        // Card handles its own clicks.
-        TapHandler {
-          enabled: !win.cardShown
-          onTapped: win.clickOpening(win.layout.top)
-        }
-      }
-
-      // The split presentation's detached bubble (KTD6), right of the pill.
-      // It shows only while the body rests at the compact size.
-      Bubble {
-        x: (stage.width - win.target.width) / 2 + (win.target.bubble ? win.target.bubble.offset : win.target.width)
-        y: win.topInset
-        width: win.geom.compactHeight
-        height: win.geom.compactHeight
-        opacity: win.bubbleShown && win.slot === "pill" && win.contentOn ? 1 : 0
-        visible: opacity > 0.01
-        activity: win.layout.second
-        notch: win.geom.hasCutout
-        textColor: win.pillText
-        Behavior on opacity { NumberAnimation { duration: Commons.Style.duration(160) } }
-        onClicked: {
-          // Seed the held order so the card opens with this activity on top.
-          if (win.layout.second) win.hold.ids = [String(win.layout.second.id)]
-          win.clickOpening(win.layout.second)
-        }
+        // Compact-pill clicks arrive from the bar widget (clickOpening).
       }
     }
   }

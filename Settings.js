@@ -1,30 +1,23 @@
 // Pure settings logic for the Island. ES5, no Qt types.
 //
 // Settings live in the plugin's own entry of shell.json's `plugins` array:
-//   { "id": "io.github.duketopceo.island", "openDelay": 140, ... }
+//   { "id": "io.github.duketopceo.island", "openDelay": 300, ... }
 // The shell's updateEntryInline(id, settings) REPLACES that whole entry and
 // returns false when there is no entry or nothing changed, so a write must
 // carry the full object: merge() builds it, changed() says whether to write.
 
-// The booleans switch activity sources, indicators and alerts on or off; a
-// stored value that is not a boolean resolves to the default.
+// The booleans switch activity sources, indicators, alerts and pages on or
+// off; a stored value that is not a boolean resolves to the default.
 var DEFAULTS = {
-  openDelay: 140, closeDelay: 450, cameraWidth: 0,
-  dictation: true, media: true, webArt: true, charging: true, hud: true,
-  screenRecording: true, privacy: true, dnd: true, bluetooth: true, alerts: true,
-  calendar: true, reminders: true, weather: true, agents: false, messages: true, dayflow: true, shots: true,
-  live: true, shelf: true, steps: true, sansFont: true,
-  // Visual extras (U8): the edge light is on, background blur (glass) is opt-in.
-  edgeLight: true, glass: false,
-  // Opt-in (R18): the Island takes notifications only after the owner turns this on
-  // AND disables omarchy.notifications through Omarchy (Notifs.ownership).
-  notifications: false,
-  // Opt-in (R18): Claude Code permission prompts are answered from the card only after the owner turns this on.
-  permissions: false
+  openDelay: 300, closeDelay: 100, cameraWidth: 0,
+  media: true, webArt: true, charging: true, hud: true,
+  privacy: true, bluetooth: true, alerts: true,
+  calendar: true, reminders: true, messages: true, shelf: true,
+  sansFont: true, edgeLight: true
 }
 var RANGES = {
   openDelay: [0, 600],
-  closeDelay: [150, 1500],
+  closeDelay: [50, 1500],
   cameraWidth: [0, 4000]
 }
 

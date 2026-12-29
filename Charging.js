@@ -71,7 +71,7 @@ function activity(model, now) {
   if (model.timeToFull > 0) card = text + " · " + _duration(model.timeToFull) + " to full"
   return {
     id: "charging", active: true, priority: PRIORITY, text: text,
-    glyph: GLYPHS.charging, card: card, until: model.until
+    glyph: GLYPHS.charging, card: card, level: model.capacity / 100, until: model.until
   }
 }
 

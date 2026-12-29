@@ -1,144 +1,252 @@
 import QtQuick 6.11
 import qs.Commons as Commons
 import "Privacy.js" as Privacy
-import "Dnd.js" as Dnd
 import "Presentation.js" as Presentation
-import "Icons.js" as Icons
+import "Palette.js" as Palette
+import "Record.js" as Record
+import "Clock.js" as Clock
+import "Notch.js" as Notch
 
-// The compact pill's content. Left ear: the time (with the Do Not Disturb
-// glyph beside it when on). Right ear: the top live activity (glyph and short
-// ear text), or the short date when nothing is live. The temperature sits
-// beside the time in the left ear, so it stays visible while media plays. While media is the top
-// activity the right ear takes the Dynamic Island look instead: a rounded
-// album-art thumbnail and equalizer bars tinted from the art, with no title
-// text (the title is on the card). The time always stays left. The second activity
-// is not drawn here: it is the window's detached bubble (KTD6). Mic and camera
-// dots sit in a reserved slot at the right ear's inner edge, beside the camera
-// (R8). Every label is single-line and elides; `wantEar` reports the natural
-// width the ears would like so the window can size the pill to its content (KTD5).
+// DynamicNotch compact surface on the black notch: idle and Now Playing keep
+// the clock in the left ear. Idle pairs it with the date on the right; Now
+// Playing pairs it with artwork and art-tinted bars. HUD shows its icon and
+// level bar; timer shows a countdown ring and label; screen recording shows a
+// live red dot and clock. Privacy dots sit beside the camera in a reserved slot.
 Item {
   id: pill
 
   property date now: new Date()
-  property int earWidth: 56
-  // Width the right ear's label may use (the ear minus the dot slot).
-  property int textWidth: 56
-  property int dotSlot: 0
-  property int cameraWidth: 160
-  property color textColor: Commons.Color.popups.text
-  // Media accent from the album art, or the theme accent.
+  property int earWidth:0
+  property int textWidth:0
+  property int dotSlot:0
+  property int cameraWidth:186
+  property bool hasCutout:true
   property color tint: Commons.Color.accent
-  // From Activity.layout(): the top live activity, or null.
-  property var topActivity: null
-  property bool dnd: false
-  // Unmuted unread messages (Blip): one small accent dot beside the time.
-  property bool unread: false
-  // Short temperature ("41°") beside the time in the left ear; "" hides it.
-  property string weather: ""
-  property bool micInUse: false
-  property bool cameraInUse: false
+  property var artColors: []
+  property var topActivity:null
+  property bool micInUse:false
+  property bool cameraInUse:false
+  readonly property var eqPalette: Palette.equalizer(pill.artColors)
+  readonly property string aid: pill.topActivity ? String(pill.topActivity.id || "") : ""
+  readonly property bool mediaTop: pill.aid === "media"
+  readonly property bool idleTop: pill.aid === ""
+  readonly property string clockText: Clock.time(pill.now)
+  readonly property string dateText: Clock.date(pill.now)
+  readonly property int pad: 6
+  readonly property real leftW: pill.hasCutout ? pill.earWidth : Math.max(0, (pill.width - 32) / 2)
+  readonly property real rightW: pill.hasCutout ? pill.earWidth : Math.max(0, (pill.width - 32) / 2)
+  readonly property real rightEdge: pill.width - (pill.hasCutout ? 0 : 16)
+  readonly property real rightUsable: Math.max(0, pill.rightW - pill.dotSlot)
+  readonly property real trailingPad: Notch.TRAIL_PAD
+  property real blink: 1
 
-  readonly property int pad: Commons.Style.spacing.lg
-  // Width beside the time in the left ear: the Do Not Disturb glyph and the
-  // unread dot, each with its gap. The time itself never moves or goes away.
-  readonly property int dotSize: Presentation.DOT_SIZE - 2
-  readonly property int leftExtras: (weatherText.visible ? weatherText.implicitWidth + Commons.Style.spacing.sm : 0)
-    + (dndGlyph.visible ? dndGlyph.implicitWidth + Commons.Style.spacing.sm : 0)
-    + (pill.unread ? pill.dotSize + Commons.Style.spacing.sm : 0)
-  readonly property bool mediaTop: pill.topActivity !== null && pill.topActivity.id === "media"
-  readonly property int thumbSize: Math.max(16, pill.height - Commons.Style.spacing.lg)
-  // A drawn icon sits left of the ear text; a glyph without one stays inline.
-  readonly property bool earIconDrawn: pill.topActivity !== null && Icons.lookup(pill.topActivity.glyph) !== null
-  readonly property int earIconW: pill.earIconDrawn ? earIcon.width + Commons.Style.spacing.sm : 0
-  readonly property string earText: pill.topActivity
-    ? (pill.earIconDrawn ? pill.topActivity.text : pill.topActivity.glyph + " " + pill.topActivity.text)
-    : Qt.formatDate(pill.now, "MMM d")
-  // Natural width of the wider ear, padding included.
-  readonly property int wantEar: Math.ceil(Math.max(
-    timeText.implicitWidth + pill.leftExtras,
-    pill.mediaTop ? pill.thumbSize + Commons.Style.spacing.md + eq.width : earLabel.implicitWidth + pill.earIconW) + pill.pad * 1.5)
-
-  Face {
-    id: timeText
-    textFormat: Text.PlainText
-    text: Qt.formatTime(pill.now, Qt.locale().timeFormat(Locale.ShortFormat))
-    color: pill.textColor
-    font.pixelSize: Commons.Style.font.bodySmall
-    font.features: { "tnum": 1 }
-    maximumLineCount: 1
-    elide: Text.ElideRight
-    width: Math.min(implicitWidth, Math.max(0, pill.earWidth - pill.pad - pill.leftExtras))
-    anchors.left: parent.left
-    anchors.leftMargin: pill.pad
-    anchors.verticalCenter: parent.verticalCenter
+  // Right-ear content sits 16 px inside the pill edge, matching DynamicNotch's
+  // trailing compact inset. Notchless screens keep the centered ear layout.
+  function rightContentX(itemWidth) {
+    if (pill.hasCutout) return Math.max(0, pill.rightEdge - pill.trailingPad - itemWidth)
+    return pill.rightEdge - pill.rightUsable + Math.max(0, (pill.rightUsable - itemWidth) / 2)
   }
 
-  // The album art thumbnail, right ear while media is on top, left of the bars.
-  ArtImage {
-    id: thumb
+  SequentialAnimation on blink {
+    loops: Animation.Infinite
+    running: pill.visible && pill.aid === "screenrecording"
+    NumberAnimation { from: 0.35; to: 1; duration: 650; easing.type: Easing.InOutSine }
+    NumberAnimation { from: 1; to: 0.35; duration: 650; easing.type: Easing.InOutSine }
+  }
+
+  // ---- clock: fixed in the left ear, even while media is playing ----
+  Face {
+    visible: pill.idleTop || pill.mediaTop
+    x: pill.hasCutout ? Math.max(0, (pill.leftW - width) / 2) : 16
+    anchors.verticalCenter: parent.verticalCenter
+    text: pill.clockText
+    color: "white"
+    font.pixelSize: 14
+    font.weight: Font.Medium
+    font.features: ({ "tnum": 1 })
+  }
+
+  // ---- idle date ----
+  Face {
+    visible: pill.idleTop
+    x: pill.rightContentX(width)
+    anchors.verticalCenter: parent.verticalCenter
+    text: pill.dateText
+    color: Qt.rgba(1, 1, 1, 0.66)
+    font.pixelSize: 12
+    font.weight: Font.Medium
+  }
+
+  // ---- Now Playing artwork and equalizer ----
+  Item {
+    id: mediaCluster
     visible: pill.mediaTop
-    width: pill.thumbSize
-    height: pill.thumbSize
-    radius: Math.round(pill.thumbSize * 0.24)
-    ink: pill.textColor
-    glyphSize: Commons.Style.font.bodySmall
-    source: pill.mediaTop ? String(pill.topActivity.art || "") : ""
-    anchors.right: eq.left
-    anchors.rightMargin: Commons.Style.spacing.md
+    x: pill.rightContentX(width)
     anchors.verticalCenter: parent.verticalCenter
+    width: pill.dotSlot > 0 ? pillEq.implicitWidth : mediaArt.width + 4 + pillEq.implicitWidth
+    height: 22
+    ArtImage {
+      id: mediaArt
+      visible: pill.dotSlot === 0
+      anchors.verticalCenter: parent.verticalCenter
+      width: 22
+      height: 22
+      radius: 5
+      ink: Qt.rgba(1, 1, 1, 0.9)
+      glyphSize: 13
+      source: pill.mediaTop ? String(pill.topActivity.art || "") : ""
+    }
+    EqBars {
+      id: pillEq
+      x: mediaArt.visible ? mediaArt.width + 4 : 0
+      anchors.verticalCenter: parent.verticalCenter
+      barWidth: 2.1
+      gap: 1.8
+      barHeight: 18
+      height: 18
+      playing: pill.mediaTop && pill.topActivity.playing === true
+      palette: pill.eqPalette
+    }
   }
 
-  // Temperature beside the time, dimmer so the time stays the anchor.
-  Face {
-    id: weatherText
-    visible: pill.weather !== ""
-    textFormat: Text.PlainText
-    text: pill.weather
-    color: pill.textColor
-    opacity: 0.7
-    font.pixelSize: Commons.Style.font.bodySmall
-    font.features: { "tnum": 1 }
-    anchors.left: timeText.right
-    anchors.leftMargin: Commons.Style.spacing.sm
+  // ---- HUD ----
+  NotchIcon {
+    visible: pill.aid === "hud"
+    x: pill.hasCutout ? Math.max(0, (pill.leftW - width) / 2) : 16
     anchors.verticalCenter: parent.verticalCenter
+    width: 18; height: 18
+    name: pill.topActivity && pill.topActivity.kind === "brightness" ? "brightness" : "volume"
+    color: "white"
   }
-
-  Text {
-    id: dndGlyph
-    visible: pill.dnd
-    textFormat: Text.PlainText
-    text: Dnd.GLYPH
-    color: pill.textColor
-    opacity: 0.8
-    font.family: Commons.Style.font.family
-    font.pixelSize: Commons.Style.font.bodySmall
-    anchors.left: weatherText.visible ? weatherText.right : timeText.right
-    anchors.leftMargin: Commons.Style.spacing.sm
-    anchors.verticalCenter: parent.verticalCenter
-  }
-
   Rectangle {
-    id: unreadDot
-    visible: pill.unread
-    width: pill.dotSize
-    height: pill.dotSize
-    radius: width / 2
-    color: Commons.Color.accent
-    anchors.left: dndGlyph.visible ? dndGlyph.right : (weatherText.visible ? weatherText.right : timeText.right)
-    anchors.leftMargin: Commons.Style.spacing.sm
+    visible: pill.aid === "hud"
+    x: pill.rightEdge - pill.rightW + Math.round((pill.rightUsable - width) / 2)
     anchors.verticalCenter: parent.verticalCenter
+    width: 50; height: 6; radius: 3
+    color: Qt.rgba(1, 1, 1, 0.16)
+    readonly property real level: pill.topActivity ? Math.max(0, Math.min(1, Number(pill.topActivity.level) || 0)) : 0
+    Rectangle {
+      width: parent.width * parent.level
+      height: parent.height
+      radius: parent.radius
+      color: Qt.hsla(0.33 * (1 - parent.level), 0.86, 0.68, 1)
+    }
   }
 
-  // ---- privacy dots: camera then mic, beside the camera cutout ----
+  // ---- Timer ----
+  Canvas {
+    id: timerRing
+    visible: pill.aid === "timer"
+    x: pill.hasCutout ? Math.max(0, (pill.leftW - width) / 2) : 16
+    anchors.verticalCenter: parent.verticalCenter
+    width: 18; height: 18
+    property real fraction: pill.topActivity && pill.topActivity.timerTotal > 0
+      ? Math.max(0, Math.min(1, Number(pill.topActivity.timerSeconds) / Number(pill.topActivity.timerTotal))) : 0
+    onFractionChanged: requestPaint()
+    onVisibleChanged: requestPaint()
+    onPaint: {
+      var ctx = getContext("2d")
+      ctx.clearRect(0, 0, width, height)
+      var r = width / 2 - 1.6
+      ctx.lineWidth = 2.4
+      ctx.lineCap = "round"
+      ctx.strokeStyle = "rgba(255,159,10,0.28)"
+      ctx.beginPath(); ctx.arc(width / 2, height / 2, r, 0, Math.PI * 2); ctx.stroke()
+      if (timerRing.fraction > 0) {
+        ctx.strokeStyle = "#ff9f0a"
+        ctx.beginPath()
+        ctx.arc(width / 2, height / 2, r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * timerRing.fraction)
+        ctx.stroke()
+      }
+    }
+  }
+  Face {
+    visible: pill.aid === "timer"
+    x: pill.rightEdge - pill.rightW + Math.max(0, (pill.rightUsable - width) / 2)
+    anchors.verticalCenter: parent.verticalCenter
+    text: pill.topActivity ? String(pill.topActivity.text || "") : ""
+    color: "white"
+    font.pixelSize: 14
+    font.weight: Font.Medium
+    font.features: ({ "tnum": 1 })
+  }
+
+  // ---- Screen Recording ----
+  Rectangle {
+    visible: pill.aid === "screenrecording"
+    x: pill.hasCutout ? Math.round(pill.leftW / 2 - width / 2) : 18
+    anchors.verticalCenter: parent.verticalCenter
+    width: 14; height: 14; radius: 7
+    color: "#ff3b30"
+    opacity: pill.blink
+  }
+  Face {
+    visible: pill.aid === "screenrecording"
+    x: pill.rightEdge - pill.rightW + Math.max(0, (pill.rightUsable - width) / 2)
+    anchors.verticalCenter: parent.verticalCenter
+    text: pill.topActivity ? Record.clock(pill.topActivity.recordingMs || 0) : "00:00"
+    color: "#ff453a"
+    font.pixelSize: 14
+    font.weight: Font.Medium
+    font.features: ({ "tnum": 1 })
+  }
+
+  // ---- Charging / battery ----
+  ChargingStatus {
+    visible: pill.aid === "charging" || pill.aid === "battery"
+    anchors.fill: parent
+    title: pill.aid === "battery" ? (pill.topActivity ? String(pill.topActivity.card || "Battery") : "Battery") : "Charging"
+    level: pill.topActivity ? Number(pill.topActivity.level) || (parseFloat(pill.topActivity.text) || 0) / 100 : 0
+    percentText: pill.topActivity ? String(pill.topActivity.text || "") : ""
+  }
+
+  // ---- Bluetooth / calendar / reminder / shelf fallback ----
+  NotchIcon {
+    visible: pill.aid === "bluetooth"
+    x: pill.hasCutout ? Math.max(0, (pill.leftW - width) / 2) : 16
+    anchors.verticalCenter: parent.verticalCenter
+    width: 18; height: 18
+    name: "headphones"
+    color: "white"
+  }
+  Face {
+    visible: pill.aid !== "" && pill.aid !== "media" && pill.aid !== "hud" &&
+             pill.aid !== "timer" && pill.aid !== "screenrecording" &&
+             pill.aid !== "charging" && pill.aid !== "battery" && pill.aid !== "bluetooth"
+    x: pill.hasCutout ? 10 : 16
+    anchors.verticalCenter: parent.verticalCenter
+    width: Math.max(0, pill.leftW - (pill.hasCutout ? 14 : 8))
+    text: pill.topActivity ? String(pill.topActivity.card || pill.topActivity.text || "") : ""
+    color: "white"
+    font.pixelSize: 13
+    font.weight: Font.Medium
+    elide: Text.ElideRight
+  }
+  Face {
+    visible: pill.aid !== "" && pill.aid !== "media" && pill.aid !== "hud" &&
+             pill.aid !== "timer" && pill.aid !== "screenrecording" &&
+             pill.aid !== "charging" && pill.aid !== "battery"
+    x: pill.rightEdge - pill.rightW + Math.min(6, pill.rightUsable * 0.25)
+    anchors.verticalCenter: parent.verticalCenter
+    width: Math.max(0, pill.rightUsable - 12)
+    text: pill.topActivity && pill.aid === "bluetooth"
+      ? String(pill.topActivity.card || pill.topActivity.text || "")
+      : (pill.topActivity ? String(pill.topActivity.text || "") : "")
+    color: Qt.rgba(1, 1, 1, 0.86)
+    font.pixelSize: 13
+    font.weight: Font.Medium
+    horizontalAlignment: Text.AlignRight
+    elide: Text.ElideRight
+  }
+
+  // ---- privacy dots: camera then mic, beside the cutout ----
   Row {
     id: dots
     visible: pill.dotSlot > 0
     spacing: Presentation.DOT_GAP
-    x: pill.width / 2 + pill.cameraWidth / 2 + Presentation.DOT_PAD
+    x: pill.hasCutout ? pill.width / 2 + pill.cameraWidth / 2 + Presentation.DOT_PAD : pill.width - 16 - Presentation.DOT_SLOT
     anchors.verticalCenter: parent.verticalCenter
-
     readonly property var base: ({ h: Commons.Color.urgent.hslHue, s: Commons.Color.urgent.hslSaturation, l: Commons.Color.urgent.hslLightness })
-
     Rectangle {
       visible: pill.cameraInUse
       width: Presentation.DOT_SIZE; height: Presentation.DOT_SIZE; radius: Presentation.DOT_SIZE / 2
@@ -151,50 +259,5 @@ Item {
       readonly property var hsl: Privacy.dotColor("mic", dots.base)
       color: Qt.hsla(hsl.h, hsl.s, hsl.l, 1)
     }
-  }
-
-  // ---- right ear ----
-  Face {
-    id: earLabel
-    visible: !pill.mediaTop
-    textFormat: Text.PlainText
-    text: pill.earText
-    color: pill.textColor
-    opacity: pill.topActivity ? 1 : 0.8
-    font.pixelSize: Commons.Style.font.bodySmall
-    font.features: { "tnum": 1 }
-    maximumLineCount: 1
-    elide: Text.ElideRight
-    width: Math.min(implicitWidth, Math.max(0, pill.textWidth - pill.pad - pill.earIconW))
-    horizontalAlignment: Text.AlignRight
-    anchors.right: parent.right
-    anchors.rightMargin: pill.pad
-    anchors.verticalCenter: parent.verticalCenter
-  }
-
-  Icon {
-    id: earIcon
-    visible: !pill.mediaTop && pill.earIconDrawn
-    glyph: pill.earIconDrawn ? pill.topActivity.glyph : ""
-    color: pill.textColor
-    size: Commons.Style.font.bodySmall
-    anchors.right: earLabel.left
-    anchors.rightMargin: Commons.Style.spacing.sm
-    anchors.verticalCenter: parent.verticalCenter
-  }
-
-  // Playing: moving bars. Paused: the same bars, still and dimmed.
-  Equalizer {
-    id: eq
-    visible: pill.mediaTop
-    levels: [0.5, 0.9, 0.6, 1.0, 0.7]
-    playing: pill.mediaTop && pill.topActivity.playing === true
-    color: pill.tint
-    opacity: eq.playing ? 1 : 0.5
-    width: 18
-    height: 14
-    anchors.right: parent.right
-    anchors.rightMargin: pill.pad
-    anchors.verticalCenter: parent.verticalCenter
   }
 }

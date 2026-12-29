@@ -14,9 +14,7 @@ function _cp(code) {
 }
 var GLYPHS = {
   charging: _cp(0xF0084),   // nf-md-battery_charging
-  timer: _cp(0xF012C),      // nf-md-check
   bluetooth: _cp(0xF02CB),  // nf-md-headphones
-  dnd: _cp(0xF009B),        // nf-md-bell_off
   mic: _cp(0xF036D),        // nf-md-microphone_off
   shelf: _cp(0xF024B)       // nf-md-folder
 }
@@ -61,19 +59,10 @@ function charging(capacity, timeToFullSeconds) {
            level: capacity / 100 }
 }
 
-function timerDone() {
-  return { kind: "timer", title: "Timer done", detail: "Your Island timer finished",
-           glyph: GLYPHS.timer }
-}
-
 function bluetooth(name, battery) {
   var detail = "Connected"
   if (typeof battery === "number") detail += " · " + Math.round(battery * 100) + "%"
   return { kind: "bluetooth", title: name, detail: detail, glyph: GLYPHS.bluetooth }
-}
-
-function dnd(on) {
-  return { kind: "dnd", title: "Do Not Disturb", detail: on ? "On" : "Off", glyph: GLYPHS.dnd }
 }
 
 function mic(muted) {
@@ -90,6 +79,6 @@ function filesOnly() {
 
 if (typeof module !== "undefined") module.exports = {
   ALERT_MS: ALERT_MS, GLYPHS: GLYPHS, initial: initial, push: push, current: current,
-  gate: gate, charging: charging, timerDone: timerDone, bluetooth: bluetooth,
-  dnd: dnd, mic: mic, shelfAdded: shelfAdded, filesOnly: filesOnly
+  gate: gate, charging: charging, bluetooth: bluetooth,
+  mic: mic, shelfAdded: shelfAdded, filesOnly: filesOnly
 }

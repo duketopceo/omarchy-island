@@ -7,7 +7,7 @@
 // seconds. lastPlayedAt maps dbusName -> ms epoch when it was last seen playing.
 
 var PAUSE_GRACE_MS = 600000
-var PRIORITY = 50
+var PRIORITY = 65
 
 // Nerd Font Material Design glyphs (plane 15).
 var GLYPHS = {

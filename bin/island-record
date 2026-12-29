@@ -1,0 +1,48 @@
+#!/usr/bin/env python3
+"""Report and stop Omarchy screen recordings for Island."""
+import json, os, subprocess, sys, time
+
+CAPTURE = "/usr/bin/omarchy-capture-screenrecording"
+RUNTIME = os.path.join(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}"), "omarchy")
+PID_FILE = os.path.join(RUNTIME, "omarchy-screenrecord-pid")
+STARTED_FILE = os.path.join(RUNTIME, "omarchy-screenrecord-started")
+
+def active_pid():
+    try:
+        pid = int(open(PID_FILE, encoding="utf-8").read().strip())
+    except (OSError, ValueError):
+        return 0
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return 0
+    return pid
+
+def status():
+    pid = active_pid()
+    if pid <= 0:
+        r = subprocess.run([CAPTURE, "--status"], capture_output=True, text=True)
+        if r.returncode == 0:
+            return 0
+        return 0
+    since_ms = 0
+    try:
+        since_ms = int(float(open(STARTED_FILE, encoding="utf-8").read().strip()) * 1000)
+    except (OSError, ValueError):
+        try:
+            since_ms = int(os.stat(PID_FILE).st_mtime * 1000)
+        except OSError:
+            since_ms = int(time.time() * 1000)
+    return pid, since_ms
+
+if len(sys.argv) > 1 and sys.argv[1] == "--stop":
+    r = subprocess.run([CAPTURE, "--stop-recording"], capture_output=True, text=True)
+    if r.stderr.strip():
+        print(r.stderr.strip()[:200], file=sys.stderr)
+    sys.exit(r.returncode)
+
+info = status()
+if isinstance(info, tuple):
+    print(json.dumps({"active": True, "pid": info[0], "since": info[1]}))
+else:
+    print(json.dumps({"active": False, "pid": 0, "since": 0}))

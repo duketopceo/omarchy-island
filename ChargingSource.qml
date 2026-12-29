@@ -3,9 +3,12 @@ import Quickshell
 import Quickshell.Io
 import "Charging.js" as Charging
 
-// Charging notice for the Island (KTD7). Re-reads the first battery's status,
-// capacity and time to full from sysfs every 5 s; Charging.js decides when a
-// reading is a fresh plug-in. Read-only.
+// Battery reader for the Island's charging notice and Home header. Re-reads
+// the first battery's status, capacity and time to full from sysfs every 5 s;
+// Charging.js decides when a reading is a fresh plug-in. Polling stays on
+// whenever a battery exists so the header percent is independent of the
+// Charging activity setting; `activity` and alerts are gated by `enabled`.
+// Read-only.
 Scope {
   id: src
 
@@ -15,8 +18,11 @@ Scope {
 
   property var model: Charging.initial()
   property real now: Date.now()
-  readonly property bool live: src.enabled && src.battery !== ""
-  readonly property var activity: Charging.activity(src.model, src.now)
+  readonly property bool live: src.battery !== ""
+  readonly property bool known: src.model.seen
+  readonly property var activity: src.enabled
+    ? Charging.activity(src.model, src.now)
+    : ({ id: "charging", active: false, priority: Charging.PRIORITY, text: "", glyph: "", card: "" })
   readonly property string base: "/sys/class/power_supply/" + src.battery + "/"
 
   // Raw time_to_full_now text, read once per plug-in. The kernel refuses that
@@ -46,10 +52,12 @@ Scope {
     src.now = t
     if (fresh && next.until > t) {
       expire.restart()
-      // The alert waits for the time-to-full read so it can say "to full";
-      // fullProc emits it once, whether the read succeeds or not.
-      src.alertPending = true
-      if (!fullProc.running) fullProc.running = true
+      if (src.enabled) {
+        // The alert waits for the time-to-full read so it can say "to full";
+        // fullProc emits it once, whether the read succeeds or not.
+        src.alertPending = true
+        if (!fullProc.running) fullProc.running = true
+      }
     }
   }
 

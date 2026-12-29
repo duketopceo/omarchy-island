@@ -8,9 +8,9 @@
 var TWO_PI = 2 * Math.PI
 
 var PRESETS = {
-  open:   { duration: 0.5,  bounce: 0.15 },   // compact to card, compact to alert, re-hover
-  resize: { duration: 0.4,  bounce: 0 },      // page change while open, alert to card
-  close:  { duration: 0.32, bounce: 0 },      // card to compact, alert to compact
+  open:   { duration: 0.38, bounce: 0.2 },    // Boring Notch: response .38, damping .8 (bounce = 1 - damping)
+  resize: { duration: 0.38, bounce: 0 },      // page change while open, alert to card
+  close:  { duration: 0.45, bounce: 0 },      // Boring Notch: response .45, damping 1.0
   snap:   { duration: 0.2,  bounce: 0 }       // crossfade, press-scale release
 }
 
