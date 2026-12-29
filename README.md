@@ -108,7 +108,7 @@ open surface and has three regions under the notch band.
 | Screen Recording | Real active recording state and elapsed time, with Stop. Never shown as a live surface unless Omarchy's recorder reports an active pid. |
 | Messages (Blip) | Unread summary, Open Blip, two-column chat tiles with initials or avatars, names and unread badges. Clicking a tile opens that chat in Blip. |
 | Shelf | Files dropped on the island, kept in memory for one hour; open, show in folder, copy path and remove. |
-| Settings | Activity, page and appearance controls, including delays. |
+| Settings | Grouped activity, media, calendar, shelf, system and appearance controls. |
 
 `Pages.js` fixes utility chip order: Home, Messages, Shelf, Settings. Home and
 Settings always exist; Timer is always reachable but is not a chip. Messages
@@ -137,21 +137,23 @@ by default).
 
 Settings live in Island's entry in `~/.config/omarchy/shell.json` under
 `plugins`. Writes go through the shell's plugin-entry update, preserving the
-full object. Missing keys take defaults; unknown keys are preserved.
+full object. Missing keys take defaults; unknown keys are preserved. The page
+uses six navigable groups: Activities, Appearance, Media, Calendar, Shelf and
+System. Toggle rows default on and numeric values clamp to typed bounds.
 
 | Key | Default | UI | Effect |
 |---|---|---|---|
-| `media` | true | Activities: Media | Media source, compact media ears and the Home player. |
-| `webArt` | true | Appearance: Web album art | Fetch album art from the web when the player gives none. |
-| `charging` | true | Activities: Charging | Charging activity and alert. |
-| `hud` | true | Activities: Volume HUD | Take over volume/brightness HUD only when Omarchy's OSD is not already providing it. |
-| `privacy` | true | Activities: Privacy dots | Mic and camera in-use dots. |
-| `bluetooth` | true | Activities: Bluetooth | Connected-device activity and alert. |
-| `calendar` | true | Activities: Calendar | Current-event alert and Home calendar events. |
-| `reminders` | true | Activities: Reminders | Pending `omarchy-reminder` countdown. |
+| `media` | true | Media: Media | Media source, compact media ears and the Home player. |
+| `webArt` | true | Media: Web album art | Fetch album art from the web when the player gives none. |
+| `charging` | true | System: Charging | Charging activity and alert. |
+| `hud` | true | System: Volume HUD | Take over volume/brightness HUD only when Omarchy's OSD is not already providing it. |
+| `privacy` | true | System: Privacy dots | Mic and camera in-use dots. |
+| `bluetooth` | true | System: Bluetooth | Connected-device activity and alert. |
+| `calendar` | true | Calendar: Calendar | Current-event alert and Home calendar events. |
+| `reminders` | true | Calendar: Reminders | Pending `omarchy-reminder` countdown. |
 | `alerts` | true | Activities: Alerts | Transient charging, Bluetooth, microphone and shelf alerts. |
-| `messages` | true | Pages: Messages (Blip) | Blip reads, Messages page, Home count and badge. |
-| `shelf` | true | Pages: Shelf | File drop target, Shelf page and Home shortcut. |
+| `messages` | true | Activities: Messages (Blip) | Blip reads, Messages page, Home count and badge. |
+| `shelf` | true | Shelf: Shelf | File drop target, Shelf page and Home shortcut. |
 | `sansFont` | true | Appearance: Sans font | Proportional sans face instead of monospace. |
 | `edgeLight` | true | Appearance: Edge light | Bottom-edge light for alerts and progress. |
 | `openDelay` | 300 | Appearance: Open delay (ms) | Hover dwell before opening; 0–600 ms. |

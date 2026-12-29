@@ -13,12 +13,17 @@ var DEFAULTS = {
   media: true, webArt: true, charging: true, hud: true,
   privacy: true, bluetooth: true, alerts: true,
   calendar: true, reminders: true, messages: true, shelf: true,
-  sansFont: true, edgeLight: true
+  sansFont: true, edgeLight: true,
+  animationScale: 100, lyrics: false, weekStart: 1, hideAllDay: false,
+  shelfPersist: true, shelfReverse: false, driveActivity: true, vpnActivity: true
 }
 var RANGES = {
   openDelay: [0, 600],
   closeDelay: [50, 1500],
-  cameraWidth: [0, 4000]
+  cameraWidth: [0, 4000], animationScale: [0, 200]
+}
+var ENUMS = {
+  weekStart: [0, 1]
 }
 
 function clamp(key, value) {
@@ -50,6 +55,10 @@ function _withDefaults(obj) {
   for (var k in DEFAULTS) {
     var v = obj && obj[k] !== undefined ? obj[k] : DEFAULTS[k]
     if (typeof DEFAULTS[k] === "boolean") out[k] = typeof v === "boolean" ? v : DEFAULTS[k]
+    else if (ENUMS[k]) {
+      var e = v === null || v === "" || typeof v === "boolean" || !isFinite(Number(v)) ? NaN : Number(v)
+      out[k] = ENUMS[k].indexOf(e) >= 0 ? e : DEFAULTS[k]
+    }
     else out[k] = clamp(k, v)
   }
   return out
@@ -80,7 +89,7 @@ function changed(current, merged) {
 
 if (typeof module !== "undefined") {
   module.exports = {
-    DEFAULTS: DEFAULTS, RANGES: RANGES,
+    DEFAULTS: DEFAULTS, RANGES: RANGES, ENUMS: ENUMS,
     clamp: clamp, resolve: resolve, merge: merge, changed: changed
   }
 }

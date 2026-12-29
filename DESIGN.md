@@ -116,8 +116,8 @@ the capsule floor.
   28 px high with 10 px padding and 8 px gaps. A 12 px gutter holds the
   4 px scrollbar. The empty state fills 144 px.
 - Utility pages share 24 px side padding and 8 px bottom padding.
-- Settings rows are 28 px controls in a compact grid. Toggles use the accent
-  when on. Delay fields step by 50 ms. Pointer wheel scroll is 56 px per step,
+- Settings rows are 28 px controls in a compact grid beneath six group tabs.
+  Toggles use the accent when on. Delay fields step by 50 ms. Pointer wheel scroll is 56 px per step,
   clamped to content.
 
 ## Pages (`Pages.js`)
@@ -215,12 +215,15 @@ fixed 224 px body height. Neither changes while that surface remains open.
 
 ### Settings
 
-- Activities: Media, Charging, Volume HUD, Privacy dots, Bluetooth, Calendar,
-  Reminders, Alerts.
-- Pages: Messages (Blip), Shelf.
-- Appearance: Open delay, Close delay, Web album art, Sans font, Edge light.
+- Activities: Alerts, Messages (Blip).
+- Appearance: Sans font, Edge light, Open delay, Close delay.
+- Media: Media, Web album art.
+- Calendar: Calendar, Reminders.
+- Shelf: Shelf.
+- System: Volume HUD, Charging, Privacy dots, Bluetooth.
 - Changes save immediately to the plugin entry in shell.json. Identical values
-  are not written. Toggles default on; numeric values are clamped.
+  are not written. Each toggle belongs to exactly one group. Numeric values
+  clamp to typed bounds; enum values accept only listed options.
 
 ## Live surfaces
 

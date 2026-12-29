@@ -10,6 +10,7 @@ Item {
 
   property var island: null
   property string lastResult: ""
+  property string selectedGroup: "activities"
 
   readonly property int openDelay: island && island.settings ? island.settings.openDelay : 300
   readonly property int closeDelay: island && island.settings ? island.settings.closeDelay : 100
@@ -176,7 +177,36 @@ Item {
     Column {
       id: settingsColumn
       width: flick.width
-      spacing: 18
+      spacing: 14
+
+      Row {
+        id: groupTabs
+        width: parent.width
+        spacing: 4
+        Repeater {
+          model: SettingsGroups.GROUPS
+          DnButton {
+            required property var modelData
+            readonly property bool active: page.selectedGroup === modelData.id
+            width: Math.max(56, groupLabel.implicitWidth + 16)
+            height: 28
+            radius: 14
+            fillColor: active ? Qt.rgba(1, 1, 1, 0.16) : "transparent"
+            hoverColor: Qt.rgba(1, 1, 1, 0.08)
+            pressColor: Qt.rgba(1, 1, 1, 0.18)
+            onClicked: page.selectedGroup = modelData.id
+            Face {
+              id: groupLabel
+              anchors.centerIn: parent
+              text: modelData.title
+              color: "white"
+              opacity: parent.active ? 1 : 0.58
+              font.pixelSize: 11
+              font.weight: parent.active ? Font.DemiBold : Font.Medium
+            }
+          }
+        }
+      }
 
       Repeater {
         model: SettingsGroups.GROUPS
@@ -187,6 +217,7 @@ Item {
           readonly property string groupId: modelData.id
           readonly property string groupTitle: modelData.title
           readonly property var toggles: modelData.toggles
+          visible: page.selectedGroup === group.groupId
           width: settingsColumn.width
           spacing: 8
 
@@ -216,14 +247,6 @@ Item {
               }
             }
 
-            ToggleRow {
-              visible: group.groupId === "appearance"
-              width: visible ? (togglesGrid.width - togglesGrid.columnSpacing) / 2 : 0
-              height: visible ? 36 : 0
-              label: "Web album art"
-              checked: page.current("webArt")
-              onToggled: page.flip("webArt")
-            }
           }
 
           Rectangle {
