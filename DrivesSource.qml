@@ -16,6 +16,21 @@ Scope {
 
   property bool enabled: false
   property bool active: false
+  // Timeout contract: bin/island-disks enforces one overall
+  // ACTION_DEADLINE_SECONDS = 45 deadline for a whole action (every lsblk
+  // re-read and udisksctl step), strictly below this QML watchdog. If the
+  // helper ever stalls past that, SIGTERM is sent first and SIGKILL only after
+  // actionKillGraceMs so the helper can clean up its child process group.
+  property int actionTimeoutMs: 50000
+  property int actionKillGraceMs: 5000
+  // Activity watcher supervision: a failed or exited watcher is restarted
+  // with bounded exponential backoff while enabled and active. A stable run
+  // resets the backoff.
+  property int watchBackoffMinMs: 2000
+  property int watchBackoffMaxMs: 60000
+  property int watchStableMs: 30000
+  property int watchBackoffMs: 0
+  property real watchStartedAt: 0
   readonly property string helperPath: decodeURIComponent(
     Qt.resolvedUrl("bin/island-disks").toString().replace("file://", ""))
 
@@ -68,7 +83,13 @@ Scope {
   }
 
   function startWatch() {
+    src.watchBackoffMs = src.watchBackoffMinMs
+    src.launchWatch()
+  }
+
+  function launchWatch() {
     if (!src.active || !src.enabled || watchProc.running) return
+    watchRestart.stop()
     src.error = ""
     src.watchStderr = ""
     src.watchToken += 1
@@ -78,13 +99,28 @@ Scope {
     onceFinish.stop()
     src.pendingOnce = false
     if (onceProc.running) onceProc.running = false
+    src.watchStartedAt = Date.now()
     watchProc.command = [src.helperPath, "--watch"]
     watchProc.running = true
   }
 
   function stopWatch() {
     src.watchToken += 1
+    src.watchStartedAt = 0
+    src.watchBackoffMs = src.watchBackoffMinMs
+    watchRestart.stop()
     if (watchProc.running) watchProc.running = false
+  }
+
+  function scheduleWatchRestart() {
+    if (!src.active || !src.enabled || watchProc.running || watchRestart.running) return
+    var ranFor = src.watchStartedAt > 0 ? Date.now() - src.watchStartedAt : 0
+    if (ranFor >= src.watchStableMs) src.watchBackoffMs = src.watchBackoffMinMs
+    var backoff = src.watchBackoffMs > 0 ? src.watchBackoffMs : src.watchBackoffMinMs
+    var delay = Math.max(src.watchBackoffMinMs, Math.min(src.watchBackoffMaxMs, backoff))
+    src.watchBackoffMs = Math.min(src.watchBackoffMaxMs, Math.max(src.watchBackoffMinMs, delay * 2))
+    watchRestart.interval = delay
+    watchRestart.restart()
   }
 
   function stopOnce() {
@@ -243,6 +279,7 @@ Scope {
     src.actionStderr = ""
     actionProc.command = [src.helperPath, "--action", step.action, "--device", step.path]
     actionProc.running = true
+    actionKill.stop()
     actionStall.restart()
   }
 
@@ -250,6 +287,7 @@ Scope {
 
   function finishAction() {
     actionStall.stop()
+    actionKill.stop()
     var out = src.actionStdout
     var err = src.actionStderr
     var code = src.actionExit
@@ -283,6 +321,7 @@ Scope {
   function stopActions() {
     src.actionToken += 1
     actionStall.stop()
+    actionKill.stop()
     actionFinish.stop()
     if (actionProc.running) actionProc.running = false
     src.actionSteps = []
@@ -324,7 +363,7 @@ Scope {
 
   Timer {
     id: actionStall
-    interval: 12000
+    interval: src.actionTimeoutMs
     repeat: false
     onTriggered: {
       if (actionProc.running) {
@@ -335,10 +374,32 @@ Scope {
         src.busyAction = ""
         src.actionToken += 1
         src.actionDrivePath = ""
-        actionProc.signal(9)
-        actionProc.running = false
+        actionProc.signal(15)
+        actionKill.restart()
         if (src.active) src.refreshOnce()
       }
+    }
+  }
+
+  Timer {
+    id: actionKill
+    interval: src.actionKillGraceMs
+    repeat: false
+    onTriggered: {
+      if (actionProc.running) {
+        actionProc.signal(9)
+        actionProc.running = false
+      }
+    }
+  }
+
+  Timer {
+    id: watchRestart
+    interval: 2000
+    repeat: false
+    onTriggered: {
+      if (!src.active || !src.enabled || watchProc.running) return
+      src.launchWatch()
     }
   }
 
@@ -367,6 +428,7 @@ Scope {
       if (src.error === "") {
         src.error = Controls.errorText(src.watchStderr, "", exitCode, "Drive watch stopped")
       }
+      src.scheduleWatchRestart()
     }
   }
 
@@ -401,6 +463,7 @@ Scope {
       onStreamFinished: src.actionStderr = String(text || "")
     }
     onExited: function(exitCode, exitStatus) {
+      actionKill.stop()
       if (!src.active || src.actionRunToken !== src.actionToken) return
       src.actionExit = exitCode
       actionFinish.restart()

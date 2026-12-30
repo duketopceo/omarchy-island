@@ -34,15 +34,42 @@ import time
 LSBLK_FIELDS = "NAME,KNAME,PATH,TYPE,SUBSYSTEMS,TRAN,RM,HOTPLUG,MODEL,VENDOR,SIZE,FSTYPE,LABEL,UUID,MOUNTPOINTS,RO,MAJ:MIN"
 LSBLK_TIMEOUT = 4
 UDISKS_TIMEOUT = 15
+# One overall deadline for a whole action (including every lsblk re-read and
+# every udisksctl step). This must stay strictly below DrivesSource.qml's
+# actionStall timeout so the helper can emit its own JSON timeout result before
+# the QML watchdog falls back to SIGTERM.
+ACTION_DEADLINE_SECONDS = 45
 DEVICE_RE = re.compile(r"^/dev/[A-Za-z0-9][A-Za-z0-9._+-]*$")
 MAJMIN_RE = re.compile(r"^[0-9]+:[0-9]+$")
 UIDEV_RE = re.compile(r"\\x([0-9a-fA-F]{2})")
 STOP = False
+ACTION_MODE = False
+ACTION_DEADLINE = None
+ACTIVE_PROCESS = None
+
+
+def _kill_active_process():
+    proc = ACTIVE_PROCESS
+    if proc is None:
+        return
+    try:
+        if proc.poll() is None:
+            os.killpg(proc.pid, signal.SIGKILL)
+    except OSError:
+        try:
+            proc.kill()
+        except OSError:
+            pass
 
 
 def _stop(signum, frame):
     global STOP
     STOP = True
+    if ACTION_MODE:
+        # QML sends SIGTERM first and only escalates to SIGKILL after a grace
+        # period. Clean up the child process group before exiting.
+        _kill_active_process()
+        raise SystemExit(128 + signum)
 
 
 def _text(value):
@@ -270,28 +297,97 @@ def error_snapshot(message, source="lsblk"):
     return {"ok": False, "source": source, "devices": [], "error": _text(message) or "disks helper failed"}
 
 
+def _remaining_action_budget():
+    if ACTION_DEADLINE is None:
+        return None
+    return ACTION_DEADLINE - time.monotonic()
+
+
+def _run_bounded(argv, timeout):
+    """Run argv with a per-command timeout clamped by the action deadline.
+
+    Returns (returncode, stdout, stderr, reason) where reason is one of "",
+    "timeout" (per-command timeout), "deadline" (overall action deadline) or
+    "aborted" (SIGTERM/SIGINT). The child runs in its own process group so a
+    timeout or signal cleanup cannot leave descendants behind.
+    """
+    global ACTIVE_PROCESS
+    budget = _remaining_action_budget()
+    limit = timeout
+    deadline_limited = False
+    if budget is not None:
+        if budget <= 0:
+            return 124, "", "", "deadline"
+        if budget < limit:
+            limit = budget
+            deadline_limited = True
+    proc = subprocess.Popen(
+        argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE, text=True, start_new_session=True,
+    )
+    ACTIVE_PROCESS = proc
+    try:
+        try:
+            stdout, stderr = proc.communicate(timeout=max(0.01, limit))
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(proc.pid, signal.SIGTERM)
+            except OSError:
+                try:
+                    proc.terminate()
+                except OSError:
+                    pass
+            try:
+                stdout, stderr = proc.communicate(timeout=1.0)
+            except subprocess.TimeoutExpired:
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except OSError:
+                    try:
+                        proc.kill()
+                    except OSError:
+                        pass
+                try:
+                    proc.communicate(timeout=1.0)
+                except subprocess.TimeoutExpired:
+                    pass
+            remaining = _remaining_action_budget()
+            reason = "deadline" if deadline_limited or (remaining is not None and remaining <= 0) else "timeout"
+            return 124, "", "", reason
+        if STOP:
+            return 143, "", "", "aborted"
+        return proc.returncode, stdout or "", stderr or "", ""
+    finally:
+        if ACTIVE_PROCESS is proc:
+            ACTIVE_PROCESS = None
+
+
 def _run_lsblk(lsblk_cmd):
     if not lsblk_cmd:
         return None, "lsblk not found"
     argv = [lsblk_cmd, "-J", "-b", "-o", LSBLK_FIELDS]
     try:
-        proc = subprocess.run(argv, capture_output=True, text=True, timeout=LSBLK_TIMEOUT)
+        code, stdout, stderr, reason = _run_bounded(argv, LSBLK_TIMEOUT)
     except FileNotFoundError:
         return None, "lsblk not found: " + lsblk_cmd
     except PermissionError:
         return None, "lsblk is not executable: " + lsblk_cmd
-    except subprocess.TimeoutExpired:
-        return None, "lsblk timed out"
     except OSError as exc:
         return None, "lsblk failed to start: " + str(exc)
-    if proc.returncode != 0:
-        detail = _text(proc.stderr) or _text(proc.stdout)
-        msg = "lsblk exited " + str(proc.returncode)
+    if reason == "deadline":
+        return None, "drive action timed out"
+    if reason == "aborted":
+        return None, "drive action interrupted"
+    if reason == "timeout":
+        return None, "lsblk timed out"
+    if code != 0:
+        detail = _text(stderr) or _text(stdout)
+        msg = "lsblk exited " + str(code)
         if detail:
             msg += ": " + detail[:1000]
         return None, msg
     try:
-        data = json.loads(proc.stdout)
+        data = json.loads(stdout)
     except (TypeError, ValueError) as exc:
         return None, "lsblk returned invalid JSON: " + str(exc)
     if not isinstance(data, dict) or not isinstance(data.get("blockdevices"), list):
@@ -357,16 +453,20 @@ def _command_error(stderr, stdout, fallback):
 
 def _run_udisks(argv):
     try:
-        proc = subprocess.run(argv, capture_output=True, text=True, timeout=UDISKS_TIMEOUT)
+        code, stdout, stderr, reason = _run_bounded(argv, UDISKS_TIMEOUT)
     except FileNotFoundError:
         return 127, "", "", "udisksctl not found: " + argv[0]
     except PermissionError:
         return 126, "", "", "udisksctl is not executable: " + argv[0]
-    except subprocess.TimeoutExpired:
-        return 124, "", "", "udisksctl " + argv[1] + " timed out"
     except OSError as exc:
         return 125, "", "", "udisksctl failed to start: " + str(exc)
-    return proc.returncode, _text(proc.stderr), _text(proc.stdout), ""
+    if reason == "deadline":
+        return 124, "", "", "drive action timed out"
+    if reason == "aborted":
+        return 143, "", "", "drive action interrupted"
+    if reason == "timeout":
+        return 124, "", "", "udisksctl " + argv[1] + " timed out"
+    return code, _text(stderr), _text(stdout), ""
 
 
 def _action_result(action, path, ok, error="", changed=False, steps=None,
@@ -758,6 +858,7 @@ def watch(lsblk_cmd, udevadm_cmd, root, debounce_ms):
 
 
 def main():
+    global ACTION_MODE, ACTION_DEADLINE
     parser = argparse.ArgumentParser(description="Island removable-drive helper")
     parser.add_argument("--once", action="store_true", help="print one snapshot and exit")
     parser.add_argument("--watch", action="store_true", help="watch block udev events (default)")
@@ -768,6 +869,9 @@ def main():
     parser.add_argument("--udevadm", default="", help="udevadm executable path (tests)")
     parser.add_argument("--root", default="/", help="prefix for /run/udev/data metadata reads")
     parser.add_argument("--debounce-ms", type=int, default=200, help="udev event coalescing window")
+    parser.add_argument("--action-deadline-ms", type=int,
+                        default=ACTION_DEADLINE_SECONDS * 1000,
+                        help="overall action deadline (tests)")
     args = parser.parse_args()
 
     signal.signal(signal.SIGTERM, _stop)
@@ -782,6 +886,8 @@ def main():
     udevadm_cmd = args.udevadm or shutil.which("udevadm") or ""
 
     if args.action:
+        ACTION_MODE = True
+        ACTION_DEADLINE = time.monotonic() + max(0, args.action_deadline_ms) / 1000.0
         result = run_action(args.action, args.device, lsblk_cmd, udisks_cmd, args.root)
         _emit(result)
         return 0 if result.get("ok") is True else 1

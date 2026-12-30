@@ -35,9 +35,15 @@ import shutil
 import signal
 import subprocess
 import sys
+import time
 
 READ_TIMEOUT_SECONDS = 5
 ACTION_TIMEOUT_SECONDS = 30
+# One overall deadline for a whole action, including pre-action and post-action
+# status reads. This must stay strictly below VpnSource.qml's actionStall
+# timeout so the helper finishes and exits before the QML watchdog sends
+# SIGTERM (and then SIGKILL only after its grace period).
+ACTION_DEADLINE_SECONDS = 45
 MAX_MESSAGE = 300
 MAX_SERVER = 120
 
@@ -83,6 +89,7 @@ AUTH_RE = re.compile(
 )
 
 _ACTIVE_PROCESS = None
+_ACTION_DEADLINE = None
 
 
 def clean_message(text, limit=MAX_MESSAGE):
@@ -140,9 +147,27 @@ def _on_signal(signum, _frame):
     raise SystemExit(128 + signum)
 
 
+def _remaining_action_budget():
+    if _ACTION_DEADLINE is None:
+        return None
+    return _ACTION_DEADLINE - time.monotonic()
+
+
 def run_cli(argv, timeout):
     """Run argv exactly (no shell) with closed stdin and a bounded timeout."""
     global _ACTIVE_PROCESS
+    budget = _remaining_action_budget()
+    if budget is not None:
+        if budget <= 0:
+            return {
+                "argv": argv,
+                "code": -1,
+                "stdout": "",
+                "stderr": "",
+                "timed_out": True,
+                "os_error": False,
+            }
+        timeout = min(timeout, budget)
     try:
         proc = subprocess.Popen(
             argv,
@@ -411,9 +436,13 @@ def resolve_commands(args):
 
 
 def main(argv=None):
+    global _ACTION_DEADLINE
     parser = argparse.ArgumentParser(prog="island-vpn")
     parser.add_argument("--tailscale", default=None, help="tailscale executable path")
     parser.add_argument("--nordvpn", default=None, help="nordvpn executable path")
+    parser.add_argument("--action-deadline-ms", type=int,
+                        default=ACTION_DEADLINE_SECONDS * 1000,
+                        help="overall action deadline (tests)")
     subparsers = parser.add_subparsers(dest="command")
     subparsers.add_parser("status")
     for name in ("connect", "disconnect"):
@@ -433,6 +462,7 @@ def main(argv=None):
         )
         return 0
 
+    _ACTION_DEADLINE = time.monotonic() + max(0, args.action_deadline_ms) / 1000.0
     output = execute_action(commands, args.provider, command)
     sys.stdout.write(
         json.dumps(output, ensure_ascii=True, separators=(",", ":")) + "\n"

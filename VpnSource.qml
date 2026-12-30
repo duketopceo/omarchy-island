@@ -18,6 +18,14 @@ Scope {
   property bool active: false
   // Fixed low default (Vpn.POLL_MS = 30s); exposed only for deterministic tests.
   property int interval: Vpn.POLL_MS
+  // Timeout contract: bin/island-vpn enforces one overall
+  // ACTION_DEADLINE_SECONDS = 45 deadline for a whole action (pre-action status
+  // reads, the action itself and post-action status reads), strictly below
+  // this QML watchdog. If the helper ever stalls past that, SIGTERM is sent
+  // first and SIGKILL only after actionKillGraceMs so the helper can kill its
+  // own child process group (start_new_session=True) before exiting.
+  property int actionTimeoutMs: 55000
+  property int actionKillGraceMs: 5000
   readonly property string helperPath: decodeURIComponent(
     Qt.resolvedUrl("bin/island-vpn").toString().replace("file://", ""))
 
@@ -76,6 +84,7 @@ Scope {
     src.stopStatus()
     src.actionToken += 1
     actionStall.stop()
+    actionKill.stop()
     actionFinish.stop()
     if (actionProc.running) actionProc.running = false
     src.busyProvider = ""
@@ -139,6 +148,7 @@ Scope {
     src.actionStderr = ""
     actionProc.command = [src.helperPath, action, providerId]
     actionProc.running = true
+    actionKill.stop()
     actionStall.restart()
     return true
   }
@@ -148,6 +158,7 @@ Scope {
 
   function finishAction() {
     actionStall.stop()
+    actionKill.stop()
     var out = src.actionStdout
     var err = src.actionStderr
     var code = src.actionExit
@@ -236,7 +247,7 @@ Scope {
 
   Timer {
     id: actionStall
-    interval: 30000
+    interval: src.actionTimeoutMs
     repeat: false
     onTriggered: {
       if (actionProc.running) {
@@ -244,9 +255,21 @@ Scope {
         src.actionToken += 1
         src.busyProvider = ""
         src.busyAction = ""
+        actionProc.signal(15)
+        actionKill.restart()
+        if (src.active) src.refresh()
+      }
+    }
+  }
+
+  Timer {
+    id: actionKill
+    interval: src.actionKillGraceMs
+    repeat: false
+    onTriggered: {
+      if (actionProc.running) {
         actionProc.signal(9)
         actionProc.running = false
-        if (src.active) src.refresh()
       }
     }
   }
@@ -289,6 +312,7 @@ Scope {
       onStreamFinished: src.actionStderr = String(text || "")
     }
     onExited: function(exitCode, exitStatus) {
+      actionKill.stop()
       if (!src.active || src.actionRunToken !== src.actionToken) return
       actionStall.stop()
       src.actionExit = exitCode
