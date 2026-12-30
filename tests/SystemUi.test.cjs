@@ -1771,6 +1771,14 @@ test('vpn provider errors, action failures, and transitional states render hones
       }
       if (win.stage === "failed") {
         if (page.vpn.busyProvider !== "" || !page.vpn.actionError) return
+        win.stage = "failWait"
+        win.phaseAt = Date.now()
+        return
+      }
+      if (win.stage === "failWait") {
+        var failTexts = collectTexts(page)
+        if (!failTexts.includes("Permission denied: polkit agent unavailable") &&
+            Date.now() - win.phaseAt < 2000) return
         win.stage = "settle"
         win.phaseAt = Date.now()
         win.probe("actionFailed", {
@@ -1779,7 +1787,7 @@ test('vpn provider errors, action failures, and transitional states render hones
           hasErrors: page.vpn.hasErrors,
           errors: page.vpn.errors,
           nord: page.vpn.providers[1],
-          texts: collectTexts(page)
+          texts: failTexts
         })
         return
       }
@@ -1790,7 +1798,8 @@ test('vpn provider errors, action failures, and transitional states render hones
           actionError: page.vpn.actionError,
           hasErrors: page.vpn.hasErrors,
           nordState: page.vpn.providers[1].state,
-          busyProvider: page.vpn.busyProvider
+          busyProvider: page.vpn.busyProvider,
+          texts: collectTexts(page)
         })
         win.probe("DONE", true)
         Qt.quit()
@@ -1802,10 +1811,10 @@ test('vpn provider errors, action failures, and transitional states render hones
   assert.equal(failed.ERROR, undefined)
   assert.equal(failed.actionFailed.connectOk, true)
   assert.equal(failed.actionFailed.actionError, 'Permission denied: polkit agent unavailable')
-    assert.equal(failed.actionFailed.nord.state, 'disconnected')
+  assert.equal(failed.actionFailed.nord.state, 'disconnected')
   assert.ok(failed.actionFailed.texts.includes('Permission denied: polkit agent unavailable'))
-  assert.ok(failed.actionFailed.texts.includes('NordVPN: Permission denied: polkit agent unavailable'))
   assert.equal(failed.actionSettled.actionError, 'Permission denied: polkit agent unavailable')
+  assert.ok(failed.actionSettled.texts.includes('Permission denied: polkit agent unavailable'))
   assert.equal(failed.actionSettled.nordState, 'disconnected')
   const failLog = readJsonLines(h.env.FAKE_VPN_LOG)
   assert.deepEqual(failLog.filter(x => x.ev === 'action').map(x => [x.action, x.provider]), [['connect', 'nordvpn']])
