@@ -354,10 +354,31 @@ Scope {
     src.loading = false
   }
 
+  // Keys and values equal? Used to avoid replacing `exists` with an identical
+  // fresh object on every poll; a needless assignment rebuilds `rows` and can
+  // destroy ShelfPage delegates mid-interaction.
+  function sameExists(a, b) {
+    if (a === b) return true
+    var ka = Object.keys(a || {})
+    var kb = Object.keys(b || {})
+    if (ka.length !== kb.length) return false
+    for (var i = 0; i < ka.length; i++) {
+      var k = ka[i]
+      if (a[k] !== b[k]) return false
+    }
+    return true
+  }
+
+  function assignExists(next) {
+    if (src.sameExists(src.exists, next)) return false
+    src.exists = next
+    return true
+  }
+
   function markLive(items) {
     var ex = {}
     for (var i = 0; i < items.length; i++) ex[items[i].path] = true
-    src.exists = ex
+    src.assignExists(ex)
   }
 
   // ---- existence revalidation/stat ----
@@ -372,6 +393,7 @@ Scope {
     if (statProc.running) { src.statPending = true; return }
     var paths = []
     for (var i = 0; i < items.length; i++) paths.push(items[i].path)
+    src.statPaths = paths
     src.statActive = true
     src.statOut = ""
     statDeadline.restart()
@@ -382,11 +404,17 @@ Scope {
   property bool statActive: false
   property bool statPending: false
   property string statOut: ""
+  // Paths requested by the in-flight stat run. A file dropped after that
+  // request is absent from its output; only requested paths may be judged
+  // missing here, and anything newer is treated as live until rechecked.
+  property var statPaths: []
 
   function statDone(code) {
     if (!src.statActive) return
     src.statActive = false
     statDeadline.stop()
+    var requestedPaths = src.statPaths
+    src.statPaths = []
     var out = String(src.statOut || "")
     src.statOut = ""
     if (code === 0 || code === 1) {
@@ -394,15 +422,19 @@ Scope {
       var parts = out.split("\u0000")
       for (var i = 0; i < parts.length; i++)
         if (parts[i] !== "") found[parts[i]] = true
+      var requested = {}
+      for (var r = 0; r < requestedPaths.length; r++)
+        requested[requestedPaths[r]] = true
       var ex = {}
       var missing = []
       var items = src.model.items
       for (var j = 0; j < items.length; j++) {
         var p = items[j].path
+        if (requested[p] !== true) { ex[p] = true; continue }
         if (found[p] === true) ex[p] = true
         else { ex[p] = false; missing.push(p) }
       }
-      src.exists = ex
+      src.assignExists(ex)
       if (missing.length > 0) {
         // With persistence on, the helper prune prunes missing paths from the
         // store and returns the adopted model. Until it succeeds, `exists`
