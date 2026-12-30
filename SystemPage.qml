@@ -1,0 +1,1686 @@
+import QtQuick 6.11
+import "Hud.js" as Hud
+import "SystemStats.js" as SystemStats
+import "Drives.js" as Drives
+import "Vpn.js" as Vpn
+import "SystemControls.js" as Controls
+
+// Self-contained System page. Five sections (controls, stats, drives, VPN,
+// camera) live on one page; the parent supplies the real Island context,
+// injected DND state, and active/fullscreen wiring. Every source runs only
+// while its section is live, and no section fabricates controls or values.
+Item {
+  id: root
+
+  property var island: null
+  property bool active: false
+  property bool fullscreen: false
+  property bool dndActive: false
+  property bool dndAvailable: false
+  property int statsInterval: 2000
+  property string section: "controls"
+  property string previousSection: "controls"
+
+  signal dndToggleRequested()
+  signal backRequested()
+  signal closeRequested()
+
+  // Public handles to the real section sources (state and explicit actions).
+  property alias hud: hudSource
+  property alias stats: statsSource
+  property alias drives: drivesSource
+  property alias vpn: vpnSource
+
+  implicitWidth: 304
+  implicitHeight: 340
+
+  readonly property bool live: root.active && root.visible
+  readonly property var tabs: [
+    { id: "controls", label: "Controls" },
+    { id: "stats", label: "Stats" },
+    { id: "drives", label: "Drives" },
+    { id: "vpn", label: "VPN" },
+    { id: "camera", label: "Camera" }
+  ]
+
+  readonly property var islandSettings: root.island && root.island.settings !== undefined ? root.island.settings : null
+  readonly property string shellText: root.island && root.island.shellText !== undefined ? String(root.island.shellText) : ""
+  readonly property bool hudCapable: root.islandSettings !== null && Hud.effective(root.islandSettings, root.shellText)
+  readonly property var toolMap: root.island && root.island.tools !== undefined ? root.island.tools : null
+  readonly property bool volumeToolOk: root.toolMap !== null && root.toolMap.wpctl === true
+  readonly property bool brightnessToolOk: root.toolMap === null ? false :
+    (root.toolMap.brightnessctl === undefined ? true : root.toolMap.brightnessctl === true)
+  readonly property string backlightName: {
+    if (!root.island || !root.island.power || !root.island.power.backlights) return ""
+    var list = root.island.power.backlights
+    if (typeof list.length !== "number" || list.length === 0) return ""
+    return typeof list[0] === "string" ? list[0] : ""
+  }
+  readonly property bool driveEnabled: root.islandSettings !== null && root.islandSettings.driveActivity === true
+  readonly property bool vpnEnabled: root.islandSettings !== null && root.islandSettings.vpnActivity === true
+
+  readonly property color plateColor: Qt.rgba(1, 1, 1, 0.06)
+  readonly property color strongFill: Qt.rgba(1, 1, 1, 0.14)
+  readonly property color hoverFill: Qt.rgba(1, 1, 1, 0.20)
+  readonly property color pressFill: Qt.rgba(1, 1, 1, 0.26)
+  readonly property color errorColor: Qt.rgba(1.0, 0.48, 0.48, 0.96)
+  readonly property color cpuColor: "#ff9f0a"
+  readonly property color memoryColor: "#64d2ff"
+
+  readonly property var statsSeries: statsSource ? statsSource.series : null
+  readonly property bool statsHasSeries: !!root.statsSeries && (
+    (Array.isArray(root.statsSeries.cpu) && root.statsSeries.cpu.length > 0) ||
+    (Array.isArray(root.statsSeries.memory) && root.statsSeries.memory.length > 0))
+
+  // ---- Public page behavior ----
+
+  function isValidSection(id) {
+    return id === "controls" || id === "stats" || id === "drives" || id === "vpn" || id === "camera"
+  }
+
+  function openSection(id) {
+    if (!root.isValidSection(id)) return false
+    if (id === root.section) return true
+    if (id === "camera") {
+      if (root.section !== "camera") root.previousSection = root.section
+      root.section = "camera"
+      return true
+    }
+    if (root.section === "camera") root.previousSection = "controls"
+    root.section = id
+    return true
+  }
+
+  function toggleDnd() {
+    if (!root.dndAvailable) return false
+    root.dndToggleRequested()
+    return true
+  }
+
+  function leaveCamera() {
+    var back = root.previousSection
+    if (!root.isValidSection(back) || back === "camera") back = "controls"
+    root.previousSection = "controls"
+    root.section = back
+    root.backRequested()
+  }
+
+  function requestBack() {
+    if (root.section === "camera") root.leaveCamera()
+    else root.backRequested()
+  }
+
+  function requestClose() {
+    root.closeRequested()
+  }
+
+  function count() { return 1 }
+  function heightFor(rows) { return 340 }
+
+  // ---- Drive row helpers (display only; mutations go through DrivesSource) ----
+
+  function driveDetail(drive) {
+    if (!drive) return ""
+    var parts = []
+    if (typeof drive.size === "number" && drive.size > 0) {
+      var size = SystemStats.formatBytes(drive.size)
+      if (size !== "") parts.push(size)
+    }
+    if (typeof drive.fstype === "string" && drive.fstype !== "") parts.push(drive.fstype)
+    if (typeof drive.transport === "string" && drive.transport !== "") parts.push(drive.transport)
+    if (drive.readOnly === true) parts.push("Read-only")
+    if (drive.swap === true) parts.push("Swap")
+    parts.push(drive.mounted === true ? "Mounted" : "Not mounted")
+    return parts.join(" \u00b7 ")
+  }
+
+  function targetMountPath(target) {
+    if (!target) return ""
+    if (typeof target.mountPath === "string" && target.mountPath.charAt(0) === "/") return target.mountPath
+    if (Array.isArray(target.mountpoints)) {
+      for (var i = 0; i < target.mountpoints.length; i++) {
+        var p = target.mountpoints[i]
+        if (typeof p === "string" && p.charAt(0) === "/") return p
+      }
+    }
+    return ""
+  }
+
+  function driveMounts(drive) {
+    if (!drive) return ""
+    var out = []
+    var seen = {}
+    function add(path) {
+      if (typeof path !== "string" || path.charAt(0) !== "/" || seen[path]) return
+      seen[path] = true
+      out.push(path)
+    }
+    if (Array.isArray(drive.targets)) {
+      for (var i = 0; i < drive.targets.length; i++) {
+        var t = drive.targets[i]
+        if (!t || t.mounted !== true) continue
+        var p = root.targetMountPath(t)
+        if (p !== "") add(p)
+      }
+    }
+    if (Array.isArray(drive.mountpoints)) {
+      for (var j = 0; j < drive.mountpoints.length; j++) add(drive.mountpoints[j])
+    }
+    if (out.length === 0) add(root.targetMountPath(drive))
+    return out.join("  ")
+  }
+
+  function mountAvailable(drive) {
+    if (!drive || !Array.isArray(drive.targets)) return false
+    for (var i = 0; i < drive.targets.length; i++) {
+      var t = drive.targets[i]
+      if (!t || t.swap === true || !Drives.isDevicePath(t.path)) continue
+      if (t.mounted !== true) return true
+    }
+    return false
+  }
+
+  function unmountAvailable(drive) {
+    if (!drive || !Array.isArray(drive.targets)) return false
+    for (var i = 0; i < drive.targets.length; i++) {
+      var t = drive.targets[i]
+      if (!t || t.swap === true || !Drives.isDevicePath(t.path)) continue
+      if (t.mounted === true && Array.isArray(t.mountpoints) && t.mountpoints.length > 0) return true
+    }
+    return false
+  }
+
+  function ejectAvailable(drive) {
+    if (!drive) return false
+    var plan = Drives.ejectPlan(drive)
+    return plan.ok === true
+  }
+
+  function openPath(drive) {
+    if (!drive) return ""
+    if (Array.isArray(drive.targets)) {
+      for (var i = 0; i < drive.targets.length; i++) {
+        var t = drive.targets[i]
+        if (!t || t.mounted !== true) continue
+        var p = root.targetMountPath(t)
+        if (p !== "") return p
+      }
+    }
+    return root.targetMountPath(drive)
+  }
+
+  function fileUrl(path) {
+    var parts = String(path).split("/")
+    for (var i = 0; i < parts.length; i++) parts[i] = encodeURIComponent(parts[i])
+    return "file://" + parts.join("/")
+  }
+
+  function openDrive(drive) {
+    var path = root.openPath(drive)
+    if (path === "") return false
+    Qt.openUrlExternally(root.fileUrl(path))
+    return true
+  }
+
+  function busyLabel(action) {
+    if (action === "mount") return "Mounting..."
+    if (action === "unmount") return "Unmounting..."
+    if (action === "eject") return "Ejecting..."
+    return "Working..."
+  }
+
+  function vpnErrorText(err) {
+    if (!err) return ""
+    var message = typeof err.message === "string" ? err.message : ""
+    if (message === "") return ""
+    if (typeof err.provider === "string" && err.provider !== "") {
+      var name = Vpn.NAMES[err.provider] || err.provider
+      return name + ": " + message
+    }
+    return message
+  }
+
+  // ---- Sources (all stop when live is false) ----
+
+  HudSource {
+    id: hudSource
+    effective: root.live && root.section === "controls" && root.hudCapable
+    backlight: root.backlightName
+    volumeWritable: root.volumeToolOk
+    brightnessWritable: root.brightnessToolOk && root.backlightName !== ""
+  }
+
+  SystemStatsSource {
+    id: statsSource
+    active: root.live && root.section === "stats"
+    interval: root.statsInterval
+  }
+
+  DrivesSource {
+    id: drivesSource
+    enabled: root.driveEnabled
+    active: root.live && root.section === "drives"
+  }
+
+  VpnSource {
+    id: vpnSource
+    enabled: root.vpnEnabled
+    active: root.live && root.section === "vpn"
+  }
+
+  onLiveChanged: {
+    if (!root.live && root.section === "camera") {
+      root.section = "controls"
+      root.previousSection = "controls"
+    }
+  }
+
+  // ---- Layout ----
+
+  Item {
+    id: normalArea
+    anchors.fill: parent
+    visible: root.section !== "camera"
+
+    Item {
+      id: tabsArea
+      x: 0
+      y: 0
+      width: parent.width
+      height: 28
+
+      Row {
+        id: tabRow
+        anchors.fill: parent
+        spacing: 4
+
+        Repeater {
+          model: root.tabs
+          DnButton {
+            width: Math.max(44, (tabRow.width - 4 * (root.tabs.length - 1)) / Math.max(1, root.tabs.length))
+            height: 28
+            radius: 14
+            enabled: true
+            fillColor: root.section === modelData.id ? root.strongFill : Qt.rgba(1, 1, 1, 0.045)
+            hoverColor: root.hoverFill
+            pressColor: root.pressFill
+            onClicked: root.openSection(modelData.id)
+
+            Face {
+              anchors.centerIn: parent
+              width: parent.width - 8
+              horizontalAlignment: Text.AlignHCenter
+              elide: Text.ElideRight
+              text: modelData.label
+              color: "white"
+              opacity: root.section === modelData.id ? 0.96 : 0.62
+              font.pixelSize: 11
+              font.weight: Font.DemiBold
+            }
+          }
+        }
+      }
+    }
+
+    Flickable {
+      id: flick
+      x: 0
+      y: 36
+      width: parent.width
+      height: Math.max(0, parent.height - 36)
+      clip: true
+      interactive: true
+      boundsBehavior: Flickable.StopAtBounds
+      contentWidth: width
+      contentHeight: sectionColumn.implicitHeight
+
+      Column {
+        id: sectionColumn
+        width: flick.width
+        spacing: 8
+
+        // ================= Controls =================
+        Column {
+          id: controlsSection
+          width: parent.width
+          spacing: 8
+          visible: root.section === "controls"
+
+          Rectangle {
+            width: parent.width
+            height: 56
+            radius: 12
+            color: root.plateColor
+
+            Item {
+              anchors.fill: parent
+              anchors.leftMargin: 12
+              anchors.rightMargin: 12
+
+              Column {
+                anchors.verticalCenter: parent.verticalCenter
+                width: parent.width - dndButton.width - 12
+                spacing: 2
+
+                Face {
+                  text: "Do Not Disturb"
+                  color: "white"
+                  opacity: 0.94
+                  font.pixelSize: 13
+                  font.weight: Font.DemiBold
+                }
+                Face {
+                  width: parent.width
+                  elide: Text.ElideRight
+                  text: !root.dndAvailable ? "Unavailable on this desktop"
+                    : (root.dndActive ? "Focus is on" : "Focus is off")
+                  color: "white"
+                  opacity: 0.56
+                  font.pixelSize: 11
+                  font.weight: Font.Medium
+                }
+              }
+
+              DnButton {
+                id: dndButton
+                visible: root.dndAvailable
+                enabled: root.dndAvailable
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                width: 64
+                height: 28
+                radius: 14
+                fillColor: root.dndActive ? root.strongFill : Qt.rgba(1, 1, 1, 0.08)
+                hoverColor: root.hoverFill
+                pressColor: root.pressFill
+                onClicked: root.toggleDnd()
+
+                Face {
+                  anchors.centerIn: parent
+                  text: root.dndActive ? "On" : "Off"
+                  color: "white"
+                  opacity: 0.92
+                  font.pixelSize: 12
+                  font.weight: Font.DemiBold
+                }
+              }
+
+              Face {
+                visible: !root.dndAvailable
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                text: "Unavailable"
+                color: "white"
+                opacity: 0.42
+                font.pixelSize: 11
+                font.weight: Font.Medium
+              }
+            }
+          }
+
+          Rectangle {
+            width: parent.width
+            height: hudBody.implicitHeight + 24
+            radius: 12
+            color: root.plateColor
+
+            Column {
+              id: hudBody
+              x: 12
+              y: 12
+              width: parent.width - 24
+              spacing: 8
+
+              Face {
+                text: "Sound & Display"
+                color: "white"
+                opacity: 0.94
+                font.pixelSize: 13
+                font.weight: Font.DemiBold
+              }
+
+              Face {
+                visible: !root.hudCapable
+                width: parent.width
+                wrapMode: Text.WordWrap
+                text: "HUD controls unavailable. Enable the HUD and disable the Omarchy OSD to adjust volume and brightness here."
+                color: "white"
+                opacity: 0.48
+                font.pixelSize: 11
+                font.weight: Font.Medium
+              }
+
+              // ---- Volume ----
+              Item {
+                visible: root.hudCapable && hudSource.volumeAvailable
+                width: parent.width
+                height: 24
+
+                Face {
+                  anchors.left: parent.left
+                  anchors.verticalCenter: parent.verticalCenter
+                  text: "Volume"
+                  color: "white"
+                  opacity: 0.88
+                  font.pixelSize: 12
+                  font.weight: Font.Medium
+                }
+                DnButton {
+                  id: muteButton
+                  anchors.right: parent.right
+                  anchors.verticalCenter: parent.verticalCenter
+                  width: 58
+                  height: 24
+                  radius: 12
+                  enabled: hudSource.volumeAvailable
+                  fillColor: Qt.rgba(1, 1, 1, 0.08)
+                  hoverColor: root.hoverFill
+                  pressColor: root.pressFill
+                  onClicked: hudSource.toggleMute()
+
+                  Face {
+                    anchors.centerIn: parent
+                    text: hudSource.volumeMuted ? "Unmute" : "Mute"
+                    color: "white"
+                    opacity: 0.9
+                    font.pixelSize: 10
+                    font.weight: Font.DemiBold
+                  }
+                }
+                Face {
+                  anchors.right: muteButton.left
+                  anchors.rightMargin: 8
+                  anchors.verticalCenter: parent.verticalCenter
+                  text: hudSource.volumeMuted ? "Muted" : Math.round(hudSource.volumePct) + "%"
+                  color: "white"
+                  opacity: hudSource.volumeMuted ? 0.55 : 0.88
+                  font.pixelSize: 12
+                  font.weight: Font.DemiBold
+                }
+              }
+
+              Row {
+                visible: root.hudCapable && hudSource.volumeAvailable
+                id: volumeRow
+                width: parent.width
+                height: 24
+                spacing: 6
+
+                DnButton {
+                  id: volumeDown
+                  width: 24
+                  height: 24
+                  radius: 12
+                  enabled: hudSource.volumeAvailable
+                  fillColor: Qt.rgba(1, 1, 1, 0.08)
+                  hoverColor: root.hoverFill
+                  pressColor: root.pressFill
+                  onClicked: hudSource.requestVolumeBy(-1)
+
+                  Face {
+                    anchors.centerIn: parent
+                    text: "-"
+                    color: "white"
+                    opacity: 0.9
+                    font.pixelSize: 14
+                    font.weight: Font.DemiBold
+                  }
+                }
+
+                LevelSlider {
+                  width: Math.max(40, volumeRow.width - 24 - 24 - 12)
+                  height: 24
+                  value: hudSource.volumePct / 100
+                  fillColor: root.cpuColor
+                  enabled: hudSource.volumeAvailable
+                  onMoved: function(value) { hudSource.requestVolume(value) }
+                  onFinished: function(value) { hudSource.requestVolume(value) }
+                  onStepped: function(direction) { hudSource.requestVolumeBy(direction) }
+                  onCanceled: hudSource.cancelRequest("volume")
+                }
+
+                DnButton {
+                  id: volumeUp
+                  width: 24
+                  height: 24
+                  radius: 12
+                  enabled: hudSource.volumeAvailable
+                  fillColor: Qt.rgba(1, 1, 1, 0.08)
+                  hoverColor: root.hoverFill
+                  pressColor: root.pressFill
+                  onClicked: hudSource.requestVolumeBy(1)
+
+                  Face {
+                    anchors.centerIn: parent
+                    text: "+"
+                    color: "white"
+                    opacity: 0.9
+                    font.pixelSize: 13
+                    font.weight: Font.DemiBold
+                  }
+                }
+              }
+
+              Face {
+                visible: root.hudCapable && !hudSource.volumeAvailable
+                width: parent.width
+                wrapMode: Text.WordWrap
+                text: !root.volumeToolOk ? "Volume control is unavailable on this system."
+                  : "Audio output unavailable"
+                color: "white"
+                opacity: 0.48
+                font.pixelSize: 11
+                font.weight: Font.Medium
+              }
+
+              Face {
+                visible: root.hudCapable && hudSource.volumeError !== ""
+                width: parent.width
+                wrapMode: Text.WordWrap
+                text: hudSource.volumeError
+                color: root.errorColor
+                font.pixelSize: 11
+                font.weight: Font.Medium
+              }
+
+              // ---- Brightness (hidden whenever unavailable) ----
+              Item {
+                visible: root.hudCapable && hudSource.brightnessAvailable
+                width: parent.width
+                height: 24
+
+                Face {
+                  anchors.left: parent.left
+                  anchors.verticalCenter: parent.verticalCenter
+                  text: "Brightness"
+                  color: "white"
+                  opacity: 0.88
+                  font.pixelSize: 12
+                  font.weight: Font.Medium
+                }
+                Face {
+                  anchors.right: parent.right
+                  anchors.verticalCenter: parent.verticalCenter
+                  text: Math.round(hudSource.brightnessPct) + "%"
+                  color: "white"
+                  opacity: 0.88
+                  font.pixelSize: 12
+                  font.weight: Font.DemiBold
+                }
+              }
+
+              Row {
+                visible: root.hudCapable && hudSource.brightnessAvailable
+                id: brightnessRow
+                width: parent.width
+                height: 24
+                spacing: 6
+
+                DnButton {
+                  id: brightnessDown
+                  width: 24
+                  height: 24
+                  radius: 12
+                  enabled: hudSource.brightnessAvailable
+                  fillColor: Qt.rgba(1, 1, 1, 0.08)
+                  hoverColor: root.hoverFill
+                  pressColor: root.pressFill
+                  onClicked: hudSource.requestBrightnessBy(-1)
+
+                  Face {
+                    anchors.centerIn: parent
+                    text: "-"
+                    color: "white"
+                    opacity: 0.9
+                    font.pixelSize: 14
+                    font.weight: Font.DemiBold
+                  }
+                }
+
+                LevelSlider {
+                  width: Math.max(40, brightnessRow.width - 24 - 24 - 12)
+                  height: 24
+                  value: hudSource.brightnessPct / 100
+                  fillColor: root.memoryColor
+                  enabled: hudSource.brightnessAvailable
+                  onMoved: function(value) { hudSource.requestBrightness(value) }
+                  onFinished: function(value) { hudSource.requestBrightness(value) }
+                  onStepped: function(direction) { hudSource.requestBrightnessBy(direction) }
+                  onCanceled: hudSource.cancelRequest("brightness")
+                }
+
+                DnButton {
+                  id: brightnessUp
+                  width: 24
+                  height: 24
+                  radius: 12
+                  enabled: hudSource.brightnessAvailable
+                  fillColor: Qt.rgba(1, 1, 1, 0.08)
+                  hoverColor: root.hoverFill
+                  pressColor: root.pressFill
+                  onClicked: hudSource.requestBrightnessBy(1)
+
+                  Face {
+                    anchors.centerIn: parent
+                    text: "+"
+                    color: "white"
+                    opacity: 0.9
+                    font.pixelSize: 13
+                    font.weight: Font.DemiBold
+                  }
+                }
+              }
+
+              Face {
+                visible: root.hudCapable && hudSource.brightnessError !== ""
+                width: parent.width
+                wrapMode: Text.WordWrap
+                text: hudSource.brightnessError
+                color: root.errorColor
+                font.pixelSize: 11
+                font.weight: Font.Medium
+              }
+            }
+          }
+        }
+
+        // ================= Stats =================
+        Column {
+          id: statsSection
+          width: parent.width
+          spacing: 8
+          visible: root.section === "stats"
+
+          Face {
+            visible: statsSource.snapshot === null && statsSource.error === ""
+            width: parent.width
+            text: "Reading system stats..."
+            color: "white"
+            opacity: 0.48
+            font.pixelSize: 11
+            font.weight: Font.Medium
+          }
+
+          Face {
+            visible: statsSource.error !== ""
+            width: parent.width
+            wrapMode: Text.WordWrap
+            text: statsSource.error
+            color: root.errorColor
+            font.pixelSize: 11
+            font.weight: Font.Medium
+          }
+
+          Rectangle {
+            visible: statsSource.snapshot !== null
+            width: parent.width
+            height: statsMain.implicitHeight + 20
+            radius: 12
+            color: root.plateColor
+
+            Column {
+              id: statsMain
+              x: 12
+              y: 10
+              width: parent.width - 24
+              spacing: 6
+
+              Item {
+                width: parent.width
+                height: 20
+
+                Face {
+                  anchors.left: parent.left
+                  anchors.verticalCenter: parent.verticalCenter
+                  text: "CPU"
+                  color: "white"
+                  opacity: 0.86
+                  font.pixelSize: 12
+                  font.weight: Font.Medium
+                }
+                Face {
+                  anchors.right: parent.right
+                  anchors.verticalCenter: parent.verticalCenter
+                  text: statsSource.cpuText
+                  color: "white"
+                  opacity: statsSource.cpuAvailable ? 0.94 : 0.48
+                  font.pixelSize: 12
+                  font.weight: Font.DemiBold
+                }
+              }
+
+              Item {
+                width: parent.width
+                height: 20
+
+                Face {
+                  anchors.left: parent.left
+                  anchors.verticalCenter: parent.verticalCenter
+                  text: "Memory"
+                  color: "white"
+                  opacity: 0.86
+                  font.pixelSize: 12
+                  font.weight: Font.Medium
+                }
+                Face {
+                  anchors.right: parent.right
+                  anchors.verticalCenter: parent.verticalCenter
+                  text: statsSource.memoryText
+                  color: "white"
+                  opacity: statsSource.memoryPercentAvailable ? 0.94 : 0.48
+                  font.pixelSize: 12
+                  font.weight: Font.DemiBold
+                }
+              }
+
+              Face {
+                visible: statsSource.memoryDetail !== ""
+                width: parent.width
+                text: statsSource.memoryDetail
+                color: "white"
+                opacity: 0.46
+                font.pixelSize: 10
+                font.weight: Font.Medium
+              }
+            }
+          }
+
+          Rectangle {
+            visible: statsSource.snapshot !== null
+            width: parent.width
+            height: graphBody.implicitHeight + 20
+            radius: 12
+            color: root.plateColor
+
+            Column {
+              id: graphBody
+              x: 12
+              y: 10
+              width: parent.width - 24
+              spacing: 6
+
+              Item {
+                width: parent.width
+                height: 16
+
+                Rectangle {
+                  anchors.left: parent.left
+                  anchors.verticalCenter: parent.verticalCenter
+                  width: 8
+                  height: 8
+                  radius: 4
+                  color: root.cpuColor
+                }
+                Face {
+                  anchors.left: parent.left
+                  anchors.leftMargin: 12
+                  anchors.verticalCenter: parent.verticalCenter
+                  text: "CPU"
+                  color: "white"
+                  opacity: 0.66
+                  font.pixelSize: 10
+                  font.weight: Font.Medium
+                }
+                Rectangle {
+                  anchors.left: parent.left
+                  anchors.leftMargin: 48
+                  anchors.verticalCenter: parent.verticalCenter
+                  width: 8
+                  height: 8
+                  radius: 4
+                  color: root.memoryColor
+                }
+                Face {
+                  anchors.left: parent.left
+                  anchors.leftMargin: 60
+                  anchors.verticalCenter: parent.verticalCenter
+                  text: "Memory"
+                  color: "white"
+                  opacity: 0.66
+                  font.pixelSize: 10
+                  font.weight: Font.Medium
+                }
+                Face {
+                  anchors.right: parent.right
+                  anchors.verticalCenter: parent.verticalCenter
+                  text: "Recent samples"
+                  color: "white"
+                  opacity: 0.36
+                  font.pixelSize: 10
+                  font.weight: Font.Medium
+                }
+              }
+
+              Face {
+                visible: !root.statsHasSeries
+                width: parent.width
+                text: "Collecting samples..."
+                color: "white"
+                opacity: 0.44
+                font.pixelSize: 11
+                font.weight: Font.Medium
+              }
+
+              Canvas {
+                id: statsCanvas
+                visible: root.statsHasSeries
+                width: parent.width
+                height: 60
+                antialiasing: true
+                property var series: statsSource.series
+                onSeriesChanged: requestPaint()
+                onWidthChanged: requestPaint()
+                onHeightChanged: requestPaint()
+                onVisibleChanged: if (visible) requestPaint()
+                onPaint: {
+                  var ctx = getContext("2d")
+                  ctx.clearRect(0, 0, width, height)
+                  if (width <= 0 || height <= 0) return
+                  ctx.strokeStyle = "rgba(255,255,255,0.10)"
+                  ctx.lineWidth = 1
+                  ctx.beginPath()
+                  ctx.moveTo(0, height - 1)
+                  ctx.lineTo(width, height - 1)
+                  ctx.moveTo(0, height / 2)
+                  ctx.lineTo(width, height / 2)
+                  ctx.stroke()
+
+                  var data = statsCanvas.series || {}
+                  function drawLine(list, color) {
+                    if (!Array.isArray(list) || list.length === 0) return
+                    var limit = typeof data.limit === "number" && data.limit > 0 ? data.limit : 60
+                    var start = Math.max(0, list.length - limit)
+                    var count = list.length - start
+                    if (count <= 0) return
+                    ctx.strokeStyle = color
+                    ctx.lineWidth = 1.6
+                    ctx.lineJoin = "round"
+                    ctx.lineCap = "round"
+                    ctx.beginPath()
+                    var started = false
+                    for (var i = 0; i < count; i++) {
+                      var sample = list[start + i]
+                      var value = sample && typeof sample.value === "number" && isFinite(sample.value) ? sample.value : null
+                      if (value === null) { started = false; continue }
+                      var x = count <= 1 ? width : (i / (count - 1)) * width
+                      var clamped = Math.max(0, Math.min(100, value))
+                      var y = height - 2 - (clamped / 100) * (height - 4)
+                      if (!started) { ctx.moveTo(x, y); started = true }
+                      else ctx.lineTo(x, y)
+                    }
+                    ctx.stroke()
+                  }
+                  drawLine(data.cpu, root.cpuColor)
+                  drawLine(data.memory, root.memoryColor)
+                }
+              }
+            }
+          }
+
+          Rectangle {
+            visible: statsSource.batteryRows.length > 0
+            width: parent.width
+            height: batteryBody.implicitHeight + 20
+            radius: 12
+            color: root.plateColor
+
+            Column {
+              id: batteryBody
+              x: 12
+              y: 10
+              width: parent.width - 24
+              spacing: 5
+
+              Face {
+                text: "Battery"
+                color: "white"
+                opacity: 0.94
+                font.pixelSize: 13
+                font.weight: Font.DemiBold
+              }
+
+              Repeater {
+                model: statsSource.batteryRows
+
+                Item {
+                  width: batteryBody.width
+                  height: 18
+
+                  Face {
+                    anchors.left: parent.left
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: modelData.label
+                    color: "white"
+                    opacity: 0.62
+                    font.pixelSize: 11
+                    font.weight: Font.Medium
+                  }
+                  Face {
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: modelData.text
+                    color: "white"
+                    opacity: 0.90
+                    font.pixelSize: 11
+                    font.weight: Font.DemiBold
+                  }
+                }
+              }
+            }
+          }
+
+          Rectangle {
+            visible: statsSource.powerVisible
+            width: parent.width
+            height: powerBody.implicitHeight + 20
+            radius: 12
+            color: root.plateColor
+
+            Column {
+              id: powerBody
+              x: 12
+              y: 10
+              width: parent.width - 24
+              spacing: 6
+
+              Item {
+                width: parent.width
+                height: 20
+
+                Face {
+                  anchors.left: parent.left
+                  anchors.verticalCenter: parent.verticalCenter
+                  text: "Power profile"
+                  color: "white"
+                  opacity: 0.88
+                  font.pixelSize: 12
+                  font.weight: Font.Medium
+                }
+                Face {
+                  anchors.right: parent.right
+                  anchors.verticalCenter: parent.verticalCenter
+                  text: statsSource.powerModel.currentText !== ""
+                    ? statsSource.profileLabel(statsSource.powerModel.currentText) : "Unavailable"
+                  color: "white"
+                  opacity: statsSource.powerModel.currentText !== "" ? 0.92 : 0.48
+                  font.pixelSize: 12
+                  font.weight: Font.DemiBold
+                }
+              }
+
+              Row {
+                visible: statsSource.powerModel.showSwitches
+                id: powerRow
+                width: parent.width
+                height: 26
+                spacing: 4
+
+                Repeater {
+                  model: statsSource.powerModel.showSwitches ? statsSource.powerModel.profiles : []
+
+                  DnButton {
+                    width: Math.max(48, (powerRow.width - 4 * (Math.max(1, statsSource.powerModel.profiles.length) - 1)) /
+                      Math.max(1, statsSource.powerModel.profiles.length))
+                    height: 26
+                    radius: 13
+                    enabled: !statsSource.switching && modelData !== statsSource.powerModel.current
+                    fillColor: modelData === statsSource.powerModel.current ? root.strongFill : Qt.rgba(1, 1, 1, 0.055)
+                    hoverColor: root.hoverFill
+                    pressColor: root.pressFill
+                    onClicked: statsSource.setPowerProfile(modelData)
+
+                    Face {
+                      anchors.centerIn: parent
+                      width: parent.width - 6
+                      horizontalAlignment: Text.AlignHCenter
+                      elide: Text.ElideRight
+                      text: statsSource.profileLabel(modelData)
+                      color: "white"
+                      opacity: 0.9
+                      font.pixelSize: 10
+                      font.weight: Font.DemiBold
+                    }
+                  }
+                }
+              }
+
+              Face {
+                visible: statsSource.powerModel.currentText !== "" && !statsSource.powerModel.showSwitches
+                width: parent.width
+                wrapMode: Text.WordWrap
+                text: statsSource.powerModel.placeholder ? "Switching is unavailable (placeholder backend)."
+                  : "Switching is unavailable."
+                color: "white"
+                opacity: 0.48
+                font.pixelSize: 10
+                font.weight: Font.Medium
+              }
+
+              Face {
+                visible: statsSource.switching
+                text: "Switching profile..."
+                color: "white"
+                opacity: 0.48
+                font.pixelSize: 10
+                font.weight: Font.Medium
+              }
+
+              Face {
+                visible: statsSource.powerError !== ""
+                width: parent.width
+                wrapMode: Text.WordWrap
+                text: statsSource.powerError
+                color: root.errorColor
+                font.pixelSize: 11
+                font.weight: Font.Medium
+              }
+            }
+          }
+        }
+
+        // ================= Drives =================
+        Column {
+          id: drivesSection
+          width: parent.width
+          spacing: 8
+          visible: root.section === "drives"
+
+          Item {
+            width: parent.width
+            height: 26
+
+            Face {
+              anchors.left: parent.left
+              anchors.verticalCenter: parent.verticalCenter
+              text: "Drives"
+              color: "white"
+              opacity: 0.94
+              font.pixelSize: 13
+              font.weight: Font.DemiBold
+            }
+
+            DnButton {
+              anchors.right: parent.right
+              anchors.verticalCenter: parent.verticalCenter
+              width: 64
+              height: 24
+              radius: 12
+              enabled: drivesSource.active && drivesSource.busyPath === ""
+              fillColor: Qt.rgba(1, 1, 1, 0.08)
+              hoverColor: root.hoverFill
+              pressColor: root.pressFill
+              onClicked: drivesSource.refresh()
+
+              Face {
+                anchors.centerIn: parent
+                text: "Refresh"
+                color: "white"
+                opacity: 0.9
+                font.pixelSize: 10
+                font.weight: Font.DemiBold
+              }
+            }
+          }
+
+          Face {
+            visible: !root.driveEnabled
+            width: parent.width
+            wrapMode: Text.WordWrap
+            text: "Drive activity is off. Showing current devices only."
+            color: "white"
+            opacity: 0.46
+            font.pixelSize: 10
+            font.weight: Font.Medium
+          }
+
+          Face {
+            visible: drivesSource.error !== ""
+            width: parent.width
+            wrapMode: Text.WordWrap
+            text: drivesSource.error
+            color: root.errorColor
+            font.pixelSize: 11
+            font.weight: Font.Medium
+          }
+
+          Face {
+            visible: drivesSource.actionError !== ""
+            width: parent.width
+            wrapMode: Text.WordWrap
+            text: drivesSource.actionError
+            color: root.errorColor
+            font.pixelSize: 11
+            font.weight: Font.Medium
+          }
+
+          Face {
+            visible: drivesSource.actionError !== "" && drivesSource.actionPath !== ""
+            width: parent.width
+            elide: Text.ElideRight
+            text: drivesSource.actionPath
+            color: "white"
+            opacity: 0.36
+            font.pixelSize: 10
+            font.weight: Font.Medium
+          }
+
+          Face {
+            visible: !drivesSource.loaded && drivesSource.error === "" && drivesSource.devices.length === 0
+            width: parent.width
+            text: "Reading drives..."
+            color: "white"
+            opacity: 0.48
+            font.pixelSize: 11
+            font.weight: Font.Medium
+          }
+
+          Face {
+            visible: drivesSource.loaded && drivesSource.devices.length === 0 && drivesSource.error === ""
+            width: parent.width
+            text: "No removable drives"
+            color: "white"
+            opacity: 0.48
+            font.pixelSize: 11
+            font.weight: Font.Medium
+          }
+
+          Repeater {
+            model: drivesSource.devices.length
+
+            Rectangle {
+              id: driveCard
+              property var drive: drivesSource.devices[index]
+              width: drivesSection.width
+              height: driveBody.implicitHeight + 20
+              radius: 12
+              color: root.plateColor
+
+              Column {
+                id: driveBody
+                x: 12
+                y: 10
+                width: parent.width - 24
+                spacing: 4
+
+                Item {
+                  width: parent.width
+                  height: 20
+
+                  Face {
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    elide: Text.ElideRight
+                    text: Drives.title(driveCard.drive)
+                    color: "white"
+                    opacity: 0.94
+                    font.pixelSize: 12
+                    font.weight: Font.DemiBold
+                  }
+                }
+
+                Face {
+                  width: parent.width
+                  wrapMode: Text.WordWrap
+                  text: root.driveDetail(driveCard.drive)
+                  color: "white"
+                  opacity: 0.54
+                  font.pixelSize: 10
+                  font.weight: Font.Medium
+                }
+
+                Face {
+                  visible: root.driveMounts(driveCard.drive) !== ""
+                  width: parent.width
+                  elide: Text.ElideRight
+                  text: root.driveMounts(driveCard.drive)
+                  color: "white"
+                  opacity: 0.72
+                  font.pixelSize: 10
+                  font.weight: Font.Medium
+                }
+
+                Face {
+                  visible: drivesSource.busyPath === driveCard.drive.path
+                  width: parent.width
+                  text: root.busyLabel(drivesSource.busyAction)
+                  color: "white"
+                  opacity: 0.62
+                  font.pixelSize: 10
+                  font.weight: Font.DemiBold
+                }
+
+                Row {
+                  visible: drivesSource.busyPath !== driveCard.drive.path
+                  width: parent.width
+                  height: 24
+                  spacing: 4
+
+                  DnButton {
+                    visible: root.openPath(driveCard.drive) !== ""
+                    width: 48
+                    height: 24
+                    radius: 12
+                    enabled: drivesSource.busyPath === ""
+                    fillColor: Qt.rgba(1, 1, 1, 0.08)
+                    hoverColor: root.hoverFill
+                    pressColor: root.pressFill
+                    onClicked: root.openDrive(driveCard.drive)
+
+                    Face {
+                      anchors.centerIn: parent
+                      text: "Open"
+                      color: "white"
+                      opacity: 0.88
+                      font.pixelSize: 10
+                      font.weight: Font.DemiBold
+                    }
+                  }
+
+                  DnButton {
+                    visible: root.mountAvailable(driveCard.drive)
+                    width: 58
+                    height: 24
+                    radius: 12
+                    enabled: drivesSource.busyPath === ""
+                    fillColor: Qt.rgba(1, 1, 1, 0.08)
+                    hoverColor: root.hoverFill
+                    pressColor: root.pressFill
+                    onClicked: drivesSource.mountDrive(driveCard.drive)
+
+                    Face {
+                      anchors.centerIn: parent
+                      text: "Mount"
+                      color: "white"
+                      opacity: 0.88
+                      font.pixelSize: 10
+                      font.weight: Font.DemiBold
+                    }
+                  }
+
+                  DnButton {
+                    visible: root.unmountAvailable(driveCard.drive)
+                    width: 68
+                    height: 24
+                    radius: 12
+                    enabled: drivesSource.busyPath === ""
+                    fillColor: Qt.rgba(1, 1, 1, 0.08)
+                    hoverColor: root.hoverFill
+                    pressColor: root.pressFill
+                    onClicked: drivesSource.unmountDrive(driveCard.drive)
+
+                    Face {
+                      anchors.centerIn: parent
+                      text: "Unmount"
+                      color: "white"
+                      opacity: 0.88
+                      font.pixelSize: 10
+                      font.weight: Font.DemiBold
+                    }
+                  }
+
+                  DnButton {
+                    visible: root.ejectAvailable(driveCard.drive)
+                    width: 52
+                    height: 24
+                    radius: 12
+                    enabled: drivesSource.busyPath === ""
+                    fillColor: Qt.rgba(1, 1, 1, 0.08)
+                    hoverColor: root.hoverFill
+                    pressColor: root.pressFill
+                    onClicked: drivesSource.ejectDrive(driveCard.drive)
+
+                    Face {
+                      anchors.centerIn: parent
+                      text: "Eject"
+                      color: "white"
+                      opacity: 0.88
+                      font.pixelSize: 10
+                      font.weight: Font.DemiBold
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+
+        // ================= VPN =================
+        Column {
+          id: vpnSection
+          width: parent.width
+          spacing: 8
+          visible: root.section === "vpn"
+
+          Item {
+            width: parent.width
+            height: 26
+
+            Face {
+              anchors.left: parent.left
+              anchors.verticalCenter: parent.verticalCenter
+              text: "VPN"
+              color: "white"
+              opacity: 0.94
+              font.pixelSize: 13
+              font.weight: Font.DemiBold
+            }
+
+            DnButton {
+              anchors.right: parent.right
+              anchors.verticalCenter: parent.verticalCenter
+              width: 64
+              height: 24
+              radius: 12
+              enabled: vpnSource.active && vpnSource.busyProvider === ""
+              fillColor: Qt.rgba(1, 1, 1, 0.08)
+              hoverColor: root.hoverFill
+              pressColor: root.pressFill
+              onClicked: vpnSource.refresh()
+
+              Face {
+                anchors.centerIn: parent
+                text: "Refresh"
+                color: "white"
+                opacity: 0.9
+                font.pixelSize: 10
+                font.weight: Font.DemiBold
+              }
+            }
+          }
+
+          Face {
+            visible: !root.vpnEnabled
+            width: parent.width
+            wrapMode: Text.WordWrap
+            text: "Automatic VPN checks are off. Use Refresh to read status once."
+            color: "white"
+            opacity: 0.46
+            font.pixelSize: 10
+            font.weight: Font.Medium
+          }
+
+          Face {
+            visible: !vpnSource.loaded && !vpnSource.hasErrors && vpnSource.providers.length === 0 && vpnSource.actionError === ""
+            width: parent.width
+            text: "Reading VPN status..."
+            color: "white"
+            opacity: 0.48
+            font.pixelSize: 11
+            font.weight: Font.Medium
+          }
+
+          Face {
+            visible: vpnSource.loaded && vpnSource.providers.length === 0 && !vpnSource.hasErrors && vpnSource.actionError === ""
+            width: parent.width
+            wrapMode: Text.WordWrap
+            text: "No configured VPN providers"
+            color: "white"
+            opacity: 0.48
+            font.pixelSize: 11
+            font.weight: Font.Medium
+          }
+
+          Repeater {
+            model: vpnSource.errors
+
+            Rectangle {
+              width: vpnSection.width
+              height: errorBody.implicitHeight + 16
+              radius: 10
+              color: Qt.rgba(1.0, 0.3, 0.3, 0.10)
+
+              Face {
+                id: errorBody
+                x: 10
+                y: 8
+                width: parent.width - 20
+                wrapMode: Text.WordWrap
+                text: root.vpnErrorText(modelData)
+                color: root.errorColor
+                font.pixelSize: 11
+                font.weight: Font.Medium
+              }
+            }
+          }
+
+          Face {
+            visible: vpnSource.actionError !== ""
+            width: parent.width
+            wrapMode: Text.WordWrap
+            text: vpnSource.actionError
+            color: root.errorColor
+            font.pixelSize: 11
+            font.weight: Font.Medium
+          }
+
+          Repeater {
+            model: vpnSource.providers
+
+            Rectangle {
+              id: vpnCard
+              property var provider: modelData
+              width: vpnSection.width
+              height: vpnBody.implicitHeight + 20
+              radius: 12
+              color: root.plateColor
+
+              Column {
+                id: vpnBody
+                x: 12
+                y: 10
+                width: parent.width - 24
+                spacing: 4
+
+                Item {
+                  width: parent.width
+                  height: 24
+
+                  Column {
+                    anchors.left: parent.left
+                    anchors.right: actionSlot.left
+                    anchors.rightMargin: 8
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: 1
+
+                    Face {
+                      width: parent.width
+                      elide: Text.ElideRight
+                      text: vpnCard.provider.name
+                      color: "white"
+                      opacity: 0.94
+                      font.pixelSize: 12
+                      font.weight: Font.DemiBold
+                    }
+                    Face {
+                      width: parent.width
+                      elide: Text.ElideRight
+                      text: Vpn.stateLabel(vpnCard.provider.state) || vpnCard.provider.state
+                      color: "white"
+                      opacity: 0.56
+                      font.pixelSize: 10
+                      font.weight: Font.Medium
+                    }
+                  }
+
+                  Item {
+                    id: actionSlot
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 82
+                    height: 24
+
+                    Face {
+                      visible: vpnSource.busyProvider === vpnCard.provider.id
+                      anchors.centerIn: parent
+                      text: (vpnSource.busyAction === "disconnect" ? "Disconnecting..." : "Connecting...")
+                      color: "white"
+                      opacity: 0.58
+                      font.pixelSize: 10
+                      font.weight: Font.DemiBold
+                    }
+
+                    DnButton {
+                      visible: vpnSource.busyProvider !== vpnCard.provider.id && Vpn.canConnect(vpnCard.provider)
+                      anchors.fill: parent
+                      enabled: vpnSource.busyProvider === ""
+                      fillColor: Qt.rgba(1, 1, 1, 0.10)
+                      hoverColor: root.hoverFill
+                      pressColor: root.pressFill
+                      onClicked: vpnSource.connect(vpnCard.provider.id)
+
+                      Face {
+                        anchors.centerIn: parent
+                        text: "Connect"
+                        color: "white"
+                        opacity: 0.9
+                        font.pixelSize: 10
+                        font.weight: Font.DemiBold
+                      }
+                    }
+
+                    DnButton {
+                      visible: vpnSource.busyProvider !== vpnCard.provider.id && Vpn.canDisconnect(vpnCard.provider)
+                      anchors.fill: parent
+                      enabled: vpnSource.busyProvider === ""
+                      fillColor: Qt.rgba(1, 1, 1, 0.14)
+                      hoverColor: root.hoverFill
+                      pressColor: root.pressFill
+                      onClicked: vpnSource.disconnect(vpnCard.provider.id)
+
+                      Face {
+                        anchors.centerIn: parent
+                        text: "Disconnect"
+                        color: "white"
+                        opacity: 0.9
+                        font.pixelSize: 10
+                        font.weight: Font.DemiBold
+                      }
+                    }
+                  }
+                }
+
+                Face {
+                  visible: vpnCard.provider.server !== ""
+                  width: parent.width
+                  elide: Text.ElideRight
+                  text: vpnCard.provider.server
+                  color: "white"
+                  opacity: 0.42
+                  font.pixelSize: 10
+                  font.weight: Font.Medium
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // Camera page is created only while the camera section is live, so no
+  // capture starts at page construction or after returning to another section.
+  Loader {
+    id: cameraLoader
+    anchors.fill: parent
+    active: root.live && root.section === "camera"
+    visible: active
+    source: active ? "MirrorPage.qml" : ""
+
+    onLoaded: {
+      if (!item) return
+      item.island = Qt.binding(function() { return root.island })
+      item.active = Qt.binding(function() { return root.live && root.section === "camera" })
+      item.fullscreen = Qt.binding(function() { return root.fullscreen })
+      item.closeRequested.connect(root.leaveCamera)
+    }
+  }
+
+  // Reusable inline slider: drag events merge into the source's desired state,
+  // release commits the final value, cancel reverts through source cancel, and
+  // arrow keys step one unit. It draws only the value supplied by its source.
+  component LevelSlider: Item {
+    id: slider
+    property real value: 0
+    property color fillColor: Qt.rgba(1, 1, 1, 0.7)
+    property bool enabled: true
+    property real inset: 8
+    signal moved(real value)
+    signal finished(real value)
+    signal stepped(int direction)
+    signal canceled()
+
+    implicitHeight: 24
+    activeFocusOnTab: true
+
+    Rectangle {
+      id: track
+      anchors.left: parent.left
+      anchors.right: parent.right
+      anchors.leftMargin: slider.inset
+      anchors.rightMargin: slider.inset
+      anchors.verticalCenter: parent.verticalCenter
+      height: 6
+      radius: 3
+      color: Qt.rgba(1, 1, 1, 0.14)
+
+      Rectangle {
+        width: Math.max(0, Math.min(1, slider.value)) * track.width
+        height: parent.height
+        radius: 3
+        color: slider.fillColor
+      }
+
+      Rectangle {
+        width: 14
+        height: 18
+        radius: 7
+        color: "white"
+        y: (track.height - height) / 2
+        x: Math.max(0, Math.min(track.width - width,
+          Math.max(0, Math.min(1, slider.value)) * track.width - width / 2))
+      }
+    }
+
+    MouseArea {
+      id: area
+      anchors.fill: parent
+      enabled: slider.enabled
+      hoverEnabled: true
+      preventStealing: true
+      cursorShape: slider.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+
+      function fractionAt(mx) {
+        var usable = Math.max(1, width - slider.inset * 2)
+        var fraction = (mx - slider.inset) / usable
+        return Math.max(0, Math.min(1, fraction))
+      }
+
+      onPressed: function(mouse) {
+        slider.forceActiveFocus()
+        slider.moved(fractionAt(mouse.x))
+      }
+      onPositionChanged: function(mouse) {
+        if (pressed) slider.moved(fractionAt(mouse.x))
+      }
+      onReleased: function(mouse) {
+        if (slider.enabled) slider.finished(fractionAt(mouse.x))
+      }
+      onCanceled: slider.canceled()
+    }
+
+    Keys.onPressed: function(event) {
+      if (!slider.enabled) return
+      if (event.key === Qt.Key_Left || event.key === Qt.Key_Down) {
+        slider.stepped(-1)
+        event.accepted = true
+      } else if (event.key === Qt.Key_Right || event.key === Qt.Key_Up) {
+        slider.stepped(1)
+        event.accepted = true
+      } else if (event.key === Qt.Key_Escape) {
+        slider.canceled()
+        event.accepted = true
+      }
+    }
+  }
+}
