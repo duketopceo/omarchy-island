@@ -338,6 +338,34 @@ function eventDetail(e) {
   }
 }
 
+// Alert lead rule: the event the countdown already tracks (next()) fires one
+// transient alert once now is within SOON_MS of its start, or while it is
+// already under way and not ended. Far-future events wait; all-day events never
+// qualify because next() excludes them.
+function alertDue(events, now) {
+  var e = next(events, now)
+  if (!e || e.allDay) return null
+  if (!(e.end > now)) return null
+  return e.start - now <= SOON_MS ? e : null
+}
+
+// Transient alert payload for one timed event. Built from eventActions(), so
+// join only exists for an allowlisted URL and dismiss uses the raw
+// Calendar.eventKey(event) that EventDetail dismissal also stores.
+function eventAlert(e) {
+  if (!e || typeof e !== "object" || !_validEvent(e) || e.allDay) return null
+  var key = eventKey(e)
+  if (key === "") return null
+  return {
+    kind: "calendar",
+    key: key,
+    title: _title(e.title),
+    detail: eventWhen(e),
+    glyph: GLYPHS.calendar,
+    actions: eventActions(e)
+  }
+}
+
 function activity(events, now) {
   var e = next(events, now)
   if (!e) return { id: "calendar", active: false, priority: PRIORITY, text: "", glyph: "", card: "", url: "", key: "" }
@@ -365,5 +393,6 @@ if (typeof module !== "undefined") module.exports = {
   eventsForDay: eventsForDay, eventWhen: eventWhen, eventTitle: eventTitle,
   eventKey: eventKey, joinUrl: joinUrl, joinArgv: joinArgv,
   eventActions: eventActions, eventDetail: eventDetail,
+  SOON_MS: SOON_MS, alertDue: alertDue, eventAlert: eventAlert,
   next: next, activity: activity
 }

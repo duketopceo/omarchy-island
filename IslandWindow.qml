@@ -241,6 +241,9 @@ PanelWindow {
   // The alert this window shows now, or null; gated per window so an alert
   // seen while the card is open or under fullscreen never shows later.
   property var alertShown: null
+  // Exposed for tests: the hot zone must not open the card under an alert's
+  // own Join/Dismiss controls.
+  readonly property bool hotZoneTapEnabled: hotTap.enabled
   property int alertBlockedId: 0
   function refreshAlert() {
     if (!win.island) return
@@ -668,8 +671,12 @@ PanelWindow {
     }
 
     // A click on the closed notch opens the card (Boring Notch: tap to open).
+    // While a transient alert is showing its own controls, keep the hot zone
+    // from also opening the card underneath a Join/Dismiss click.
     TapHandler {
-      enabled: !win.cardShown
+      id: hotTap
+      objectName: "hotZoneTap"
+      enabled: !win.cardShown && win.alertShown === null
       onTapped: win.clickOpening(win.layout.top)
     }
 
@@ -790,6 +797,12 @@ PanelWindow {
           opacity: win.slot === "alert" ? 1 : 0
           visible: opacity > 0.01
           alert: win.alertHeld
+          onJoinRequested: function(url) {
+            if (win.island) win.island.act("calendar", "join", url)
+          }
+          onDismissRequested: function(key) {
+            if (win.island) win.island.act("calendar", "dismiss", key)
+          }
           Behavior on opacity {
             NumberAnimation { duration: Commons.Style.duration(win.slot === "alert" ? 160 : 110); easing.type: Easing.OutCubic }
           }

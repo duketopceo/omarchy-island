@@ -103,6 +103,9 @@ Item {
 
   // ---- capability probe, once at load ----
   property var probe: ({})
+  // Automatic alerts wait for the probe, so DND is reconciled against the
+  // real notification service instead of an unavailable default.
+  property bool probeLoaded: false
   readonly property string probePath: decodeURIComponent(Qt.resolvedUrl("bin/island-probe").toString().replace("file://", ""))
   readonly property string helperDir: decodeURIComponent(Qt.resolvedUrl("bin").toString().replace("file://", ""))
 
@@ -113,6 +116,8 @@ Item {
     stdout: StdioCollector {
       onStreamFinished: {
         try { root.probe = JSON.parse(text) } catch (e) { root.probe = ({}) }
+        root.probeLoaded = true
+        if (root.alertReconcile) dnd.refresh(function() { root.flushAutomaticAlerts() })
       }
     }
   }
@@ -170,6 +175,12 @@ Item {
     id: calendar
     enabled: root.settings.calendar === true
     weekStart: Number(root.settings.weekStart) === 0 ? 0 : 1
+    onEventAlert: function(event) {
+      var key = Calendar.eventKey(event)
+      var payload = Calendar.eventAlert(event)
+      if (!payload || key === "") return
+      root.pushAlert(payload, key, { automatic: true })
+    }
     onDismissRequested: function(key) {
       root.alertModel = Alert.dismiss(root.alertModel, String(key), Date.now())
     }
@@ -279,7 +290,7 @@ Item {
       root.pendingAlerts.push({ alert: a, key: eventKey })
       if (!root.alertReconcile) {
         root.alertReconcile = true
-        dnd.refresh(function() { root.flushAutomaticAlerts() })
+        if (root.probeLoaded) dnd.refresh(function() { root.flushAutomaticAlerts() })
       }
       return
     }
@@ -573,8 +584,7 @@ Item {
     if (id === "media") {
       if (action === "toggle" || action === "next" || action === "previous" ||
           action === "seek" || action === "shuffle" || action === "loop" || action === "rate") {
-        media.act(action, value)
-        return "ok"
+        return media.act(action, value) === true ? "ok" : "invalid"
       }
     }
     if (id === "calendar" && action === "join") {

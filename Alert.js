@@ -39,6 +39,37 @@ function isDismissed(model, key) {
   return !!(model && model.dismissed && key && model.dismissed[key] === true)
 }
 
+// Keep only renderable, well-formed action descriptors on a queued alert.
+// Calendar.js has already allowlist-validated any join URL before it reaches
+// Alert.push; this copy keeps the payload independent of its source object.
+function _copyActions(actions) {
+  if (!Array.isArray(actions)) return []
+  var out = []
+  for (var i = 0; i < actions.length; i++) {
+    var a = actions[i]
+    if (!a || typeof a !== "object") continue
+    var action = typeof a.action === "string" ? a.action : ""
+    var key = typeof a.key === "string" ? a.key : ""
+    if (key === "") continue
+    if (action === "dismiss") {
+      out.push({ action: "dismiss", key: key })
+    } else if (action === "join") {
+      var url = typeof a.url === "string" ? a.url : ""
+      if (url === "") continue
+      var join = { action: "join", key: key, url: url }
+      if (Array.isArray(a.argv)) {
+        var argv = []
+        for (var j = 0; j < a.argv.length; j++) {
+          if (typeof a.argv[j] === "string") argv.push(a.argv[j])
+        }
+        if (argv.length > 0) join.argv = argv
+      }
+      out.push(join)
+    }
+  }
+  return out
+}
+
 // `opts`: { key, dnd, automatic }. `alert.key` or opts.key is the event
 // identity. `automatic` defaults true; DND suppresses automatic transient
 // alerts and consumes their event key so clearing DND cannot replay them.
@@ -76,13 +107,16 @@ function push(model, alert, now, opts) {
   }
   var id = base.seq + 1
   var at = Math.max(now, lastUntil)
-  items.push({
+  var item = {
     id: id, key: key,
     kind: alert.kind, title: alert.title, detail: alert.detail,
     glyph: alert.glyph,
     level: typeof alert.level === "number" ? alert.level : null,
     at: at, until: at + ALERT_MS
-  })
+  }
+  var actions = _copyActions(alert.actions)
+  if (actions.length > 0) item.actions = actions
+  items.push(item)
   return { seq: id, items: items, dismissed: dismissed }
 }
 

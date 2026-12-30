@@ -47,10 +47,31 @@ Scope {
   readonly property var weeks: Calendar.weeks(src.anchor, src.weekStart, src.weekCount)
 
   signal dismissRequested(string key)
+  // Emitted once per event key when the next timed event enters the alert
+  // lead window (Calendar.alertDue: within Calendar.SOON_MS of starting, or
+  // already under way and not ended). Island turns this into the automatic
+  // alert through its DND-gated pushAlert path.
+  signal eventAlert(var event)
+  property var alertedKeys: ({})
+
+  function checkAlert() {
+    var due = Calendar.alertDue(src.events, src.now)
+    if (!due) return
+    var key = Calendar.eventKey(due)
+    if (key === "" || src.alertedKeys[key] === true) return
+    var nextKeys = {}
+    for (var k in src.alertedKeys) {
+      if (Object.prototype.hasOwnProperty.call(src.alertedKeys, k)) nextKeys[k] = true
+    }
+    nextKeys[key] = true
+    src.alertedKeys = nextKeys
+    src.eventAlert(due)
+  }
 
   function refreshActivity() {
     var next = Calendar.activity(src.events, src.now)
     if (JSON.stringify(next) !== JSON.stringify(src.activity)) src.activity = next
+    src.checkAlert()
   }
 
   function refreshNow() {

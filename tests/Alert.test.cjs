@@ -156,3 +156,40 @@ test('gate watermark blocks queued alerts that arrived while the window was bloc
   const gated = Alert.gate(newer, blocked.blockedId, false, NOW + Alert.ALERT_MS * 2)
   assert.equal(gated.show, true)
 })
+
+test('queued alerts retain validated join/dismiss actions through expiry and dismissal', () => {
+  const calendar = {
+    kind: 'calendar', title: 'Standup', detail: '10:05 – 10:35', glyph: 'g', key: 'cal:ev-1',
+    actions: [
+      { action: 'join', key: 'cal:ev-1', url: 'https://meet.google.com/abc', argv: ['xdg-open', 'https://meet.google.com/abc'] },
+      { action: 'dismiss', key: 'cal:ev-1' }
+    ]
+  }
+  const pushed = Alert.push(Alert.initial(), calendar, NOW)
+  const item = Alert.current(pushed, NOW)
+  assert.deepEqual(item.actions, calendar.actions)
+  // A different alert queues behind it without losing the calendar actions.
+  const queued = Alert.push(pushed, akey('mic', 'mic:1'), NOW + 100)
+  const still = Alert.current(queued, NOW + 100)
+  assert.deepEqual(still.actions, calendar.actions)
+  // Dismissal keeps the remaining alert's actions while removing the dismissed key.
+  const dismissed = Alert.dismiss(queued, 'cal:ev-1', NOW + 500)
+  assert.equal(Alert.isDismissed(dismissed, 'cal:ev-1'), true)
+  assert.equal(Alert.current(dismissed, NOW + 500).key, 'mic:1')
+  assert.equal(Alert.current(dismissed, NOW + 500).actions, undefined)
+  // Non-calendar alerts keep their existing payload shape.
+  assert.equal('actions' in Alert.push(Alert.initial(), sample(), NOW).items[0], false)
+  // Malformed actions are dropped rather than rendered later.
+  const bad = {
+    kind: 'calendar', title: 'Call', detail: '', glyph: 'g', key: 'cal:bad',
+    actions: [
+      { action: 'join', key: 'cal:bad', url: '' },
+      { action: 'join', key: '', url: 'https://meet.google.com/abc' },
+      { action: 'other', key: 'cal:bad', url: 'https://meet.google.com/abc' },
+      { action: 'dismiss', key: '' },
+      { action: 'dismiss', key: 'cal:bad' }
+    ]
+  }
+  const cleaned = Alert.push(Alert.initial(), bad, NOW)
+  assert.deepEqual(Alert.current(cleaned, NOW).actions, [{ action: 'dismiss', key: 'cal:bad' }])
+})

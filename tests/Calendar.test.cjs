@@ -241,3 +241,74 @@ test('hiding all-day rows affects Home only and activity carries the event key',
     { action: 'dismiss', key: 'ev-call' }
   ])
 })
+
+test('calendar alert builder carries validated join only and dismiss keyed by raw event key', () => {
+  const now = at(2026, 11, 29, 10, 0)
+  const start = now + 5 * 60000
+  const good = { id: 'ev-raw-key', title: ' Standup ', start, end: start + 30 * 60000,
+    allDay: false, url: 'https://meet.google.com/abc-defg-hij' }
+  const built = Calendar.eventAlert(good)
+  assert.equal(built.kind, 'calendar')
+  assert.equal(built.key, Calendar.eventKey(good))
+  assert.equal(built.key, 'ev-raw-key')
+  assert.equal(built.title, 'Standup')
+  assert.equal(built.detail, Calendar.eventWhen(good))
+  assert.equal(built.glyph, Calendar.GLYPHS.calendar)
+  assert.deepEqual(built.actions, [
+    { action: 'join', key: 'ev-raw-key', url: 'https://meet.google.com/abc-defg-hij',
+      argv: ['xdg-open', 'https://meet.google.com/abc-defg-hij'] },
+    { action: 'dismiss', key: 'ev-raw-key' }
+  ])
+  assert.equal(built.actions[0].key, built.actions[1].key)
+
+  const bad = { id: 'ev-bad', title: 'Call', start, end: start + 30 * 60000,
+    allDay: false, url: 'https://evil.example/hook' }
+  const builtBad = Calendar.eventAlert(bad)
+  assert.deepEqual(builtBad.actions, [{ action: 'dismiss', key: 'ev-bad' }])
+  assert.equal(builtBad.actions.some(a => a.action === 'join'), false)
+
+  // An event without an explicit id keeps its stable derived key.
+  const derived = { title: 'Derived', start, end: start + 30 * 60000, allDay: false, url: '' }
+  const builtDerived = Calendar.eventAlert(derived)
+  assert.equal(builtDerived.key, Calendar.eventKey(derived))
+  assert.deepEqual(builtDerived.actions, [{ action: 'dismiss', key: Calendar.eventKey(derived) }])
+
+  // All-day and invalid events never produce a calendar alert.
+  assert.equal(Calendar.eventAlert({ id: 'ev-all', title: 'Holiday', start, end: Calendar.addDays(start, 1), allDay: true }), null)
+  assert.equal(Calendar.eventAlert(null), null)
+  assert.equal(Calendar.eventAlert({ id: 'ev-x', start: 10, end: 5 }), null)
+})
+
+test('alert lead boundary uses SOON_MS, includes underway, and excludes all-day events', () => {
+  const now = at(2026, 11, 29, 10, 0)
+  const lead = Calendar.SOON_MS
+  assert.equal(lead, 10 * 60000)
+  const mk = (id, start, end, allDay) => ({ id, title: id, start, end, allDay: !!allDay })
+
+  // Far future waits; exactly 10 minutes away is due.
+  const far = [mk('far', now + lead + 1, now + lead + 3600000)]
+  assert.equal(Calendar.alertDue(far, now), null)
+  const edge = [mk('edge', now + lead, now + lead + 1800000)]
+  assert.equal(Calendar.alertDue(edge, now).id, 'edge')
+  // Inside the window, the earliest upcoming event is the one that alerts.
+  const soon = [
+    mk('later', now + 8 * 60000, now + 60 * 60000),
+    mk('next', now + 4 * 60000, now + 34 * 60000)
+  ]
+  assert.equal(Calendar.alertDue(soon, now).id, 'next')
+
+  // Already under way and not ended is included, even after more than 10m.
+  const underway = [mk('run', now - 25 * 60000, now + 15 * 60000)]
+  assert.equal(Calendar.alertDue(underway, now).id, 'run')
+  // Ended events never alert.
+  const ended = [mk('done', now - 30 * 60000, now - 1)]
+  assert.equal(Calendar.alertDue(ended, now), null)
+  // All-day events are ignored even when they cover now.
+  const allDay = [mk('day', now - 3600000, now + 3600000, true)]
+  assert.equal(Calendar.alertDue(allDay, now), null)
+  const mixed = [
+    mk('day', now - 3600000, now + 3600000, true),
+    mk('call', now + 3 * 60000, now + 20 * 60000)
+  ]
+  assert.equal(Calendar.alertDue(mixed, now).id, 'call')
+})
