@@ -488,7 +488,7 @@ function setupFixture(tmp, opts) {
     platform: { system: 'Linux', machine: 'aarch64' },
     tools: {
       wordink: false, 'herdr-app': false, 'snapdex-ctl': false, blip: false,
-      cliphist: false, 'wl-copy': false, wpctl: true, tailscale: false, nordvpn: false,
+      cliphist: false, 'wl-copy': false, wpctl: true, brightnessctl: true, tailscale: false, nordvpn: false,
       dayflow: false, 'notify-send': false, 'omarchy-capture-screenrecording': false,
       'omarchy-toggle-notification-silencing': false, 'omarchy-reminder': false,
       'omarchy-shell': true
@@ -1777,8 +1777,7 @@ __COMMON__
 }
 
 test('U7-U11 integrated System page, Focus, HUD, drives, VPN, stats, and camera in an isolated session',
-  { timeout: 90000 }, async () => {
-    if (SKIP_REASON) { test.skip(SKIP_REASON); return }
+  { skip: SKIP_REASON || false, timeout: 90000 }, async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'island-system-integration-'))
     let sway = null
     try {
@@ -2066,8 +2065,7 @@ __COMMON__
 }
 
 test('disabled driveActivity/vpnActivity issue no background commands and OSD gating hides HUD controls',
-  { timeout: 60000 }, async () => {
-    if (SKIP_REASON) { test.skip(SKIP_REASON); return }
+  { skip: SKIP_REASON || false, timeout: 60000 }, async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'island-system-disabled-'))
     let sway = null
     try {
@@ -2211,8 +2209,7 @@ Item {
 `
 
 test('Home battery entry opens System from a known battery and hides when unknown',
-  { timeout: 30000 }, async () => {
-    if (SKIP_REASON) { test.skip(SKIP_REASON); return }
+  { skip: SKIP_REASON || false, timeout: 30000 }, async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'island-home-battery-'))
     let sway = null
     try {

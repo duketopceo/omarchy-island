@@ -18,6 +18,10 @@ Item {
   property bool autoRefresh: true
   property bool frozen: false
   property real now: Date.now()
+  // Non-interactive CLI actions have a deadline; a hung helper is terminated
+  // (SIGTERM, then SIGKILL after killGrace) and its pending state fails closed.
+  property int commandTimeout: 10000
+  property int killGrace: 1000
 
   property var state: Reminders.initial()
   property string minutesText: ""
@@ -69,7 +73,7 @@ Item {
   // All actions pass through Reminders.js request/response. Busy is detected
   // from Reminders state.pending so a second action cannot race the first.
   function _start(action) {
-    if (page.state.pending !== null || page._req !== null) {
+    if (page.state.pending !== null || page._req !== null || runner.running || kill.running) {
       page.lastResult = "busy"
       return "busy"
     }
@@ -110,8 +114,27 @@ Item {
     page._stdout = ""
     page._stderr = ""
     page._exitCode = 0
+    stall.stop()
+    kill.stop()
     runner.command = cmd
     runner.running = true
+    if (req.type !== "overlay") stall.restart()
+  }
+
+  function _timeout() {
+    if (!page._req || page._req.type === "overlay" || page._origin === "overlay") return
+    var req = page._req
+    page._req = null
+    page._origin = ""
+    stall.stop()
+    if (runner.running) {
+      runner.running = false
+      kill.restart()
+    }
+    page.refreshClock()
+    page.state = Reminders.response(page.state, req,
+      { ok: false, error: "omarchy-reminder timed out" }, page.now).state
+    page.lastResult = "error"
   }
 
   function _finish() {
@@ -175,9 +198,23 @@ Item {
       onStreamFinished: page._stderr = String(text || "")
     }
     onExited: function(exitCode) {
+      stall.stop()
+      kill.stop()
       page._exitCode = exitCode
       finishTimer.restart()
     }
+  }
+
+  Timer {
+    id: stall
+    interval: Math.max(100, page.commandTimeout)
+    onTriggered: page._timeout()
+  }
+
+  Timer {
+    id: kill
+    interval: Math.max(50, page.killGrace)
+    onTriggered: if (runner.running) runner.signal(9)
   }
 
   // Let both stream collectors finish before applying the result.

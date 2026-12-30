@@ -21,6 +21,11 @@ Scope {
   // Parent capability gates (probe tool availability); false hides controls.
   property bool volumeWritable: true
   property bool brightnessWritable: true
+  // Interactive helper commands must finish within this deadline; a stalled
+  // process is terminated (SIGTERM, then SIGKILL after killGrace) and its
+  // readback fails so later writes are not blocked behind it.
+  property int commandTimeout: 4000
+  property int killGrace: 1000
 
   property var model: Hud.initial()
   property real now: Date.now()
@@ -111,12 +116,34 @@ Scope {
     src.scheduleBrightness()
   }
 
+  function failStalledProcess(kind, message, proc, killTimer) {
+    var now = Date.now()
+    if (kind === "volume") {
+      src._volumeToken += 1
+      src.controls = Controls.failReadback(src.controls, "volume", message, now)
+    } else {
+      src._brightnessToken += 1
+      src.expectBrightnessReadback = false
+      src.controls = Controls.failReadback(src.controls, "brightness", message, now)
+    }
+    if (proc.running) proc.running = false
+    killTimer.restart()
+  }
+
   function cancelRequest(kind) {
     if (kind === "volume") {
       src._volumeToken += 1
       volumeDue.stop()
-      if (volumeWriteProc.running) volumeWriteProc.running = false
-      if (volumeReadProc.running) volumeReadProc.running = false
+      volumeWriteStall.stop()
+      volumeReadStall.stop()
+      if (volumeWriteProc.running) {
+        volumeWriteProc.running = false
+        volumeWriteKill.restart()
+      }
+      if (volumeReadProc.running) {
+        volumeReadProc.running = false
+        volumeReadKill.restart()
+      }
       src.controls = Controls.cancel(src.controls, "volume")
       if (src.effective && src.volumeWritable && Controls.available(src.controls, "volume") &&
           src.reader && src.reader.audioReady()) {
@@ -128,7 +155,11 @@ Scope {
       src._brightnessToken += 1
       src.expectBrightnessReadback = false
       brightnessDue.stop()
-      if (brightnessWriteProc.running) brightnessWriteProc.running = false
+      brightnessWriteStall.stop()
+      if (brightnessWriteProc.running) {
+        brightnessWriteProc.running = false
+        brightnessWriteKill.restart()
+      }
       src.controls = Controls.cancel(src.controls, "brightness")
       if (src.effective && src.brightnessWritable && src.backlight !== "" && src.reader) {
         src.beginBrightnessReadback()
@@ -158,11 +189,16 @@ Scope {
     src.volumeWriteToken = src._volumeToken
     if (write.op === "volume") src.volumeCommand = Controls.volumeWriteArgv(write.pct)
     else src.volumeCommand = Controls.muteWriteArgv(write.muted)
+    volumeWriteKill.stop()
     volumeWriteProc.running = true
+    volumeWriteStall.restart()
   }
 
   function finishVolumeWrite() {
-    if (src.volumeWriteToken !== src._volumeToken) return
+    if (src.volumeWriteToken !== src._volumeToken) {
+      src.scheduleVolume()
+      return
+    }
     var exitCode = src.volumeWriteExit
     var out = src.volumeWriteOutText
     var err = src.volumeWriteErrText
@@ -175,11 +211,16 @@ Scope {
   function beginVolumeReadback() {
     src._volumeToken += 1
     src.volumeReadToken = src._volumeToken
+    volumeReadKill.stop()
     volumeReadProc.running = true
+    volumeReadStall.restart()
   }
 
   function finishVolumeReadback() {
-    if (src.volumeReadToken !== src._volumeToken) return
+    if (src.volumeReadToken !== src._volumeToken) {
+      src.scheduleVolume()
+      return
+    }
     var exitCode = src.volumeReadExit
     var out = src.volumeReadOutText
     var err = src.volumeReadErrText
@@ -229,11 +270,16 @@ Scope {
     src._brightnessToken += 1
     src.brightnessWriteToken = src._brightnessToken
     src.brightnessCommand = argv
+    brightnessWriteKill.stop()
     brightnessWriteProc.running = true
+    brightnessWriteStall.restart()
   }
 
   function finishBrightnessWrite() {
-    if (src.brightnessWriteToken !== src._brightnessToken) return
+    if (src.brightnessWriteToken !== src._brightnessToken) {
+      src.scheduleBrightness()
+      return
+    }
     var exitCode = src.brightnessWriteExit
     var out = src.brightnessWriteOutText
     var err = src.brightnessWriteErrText
@@ -281,9 +327,21 @@ Scope {
     volumeWriteDone.stop()
     volumeReadDone.stop()
     brightnessWriteDone.stop()
-    if (volumeWriteProc.running) volumeWriteProc.running = false
-    if (volumeReadProc.running) volumeReadProc.running = false
-    if (brightnessWriteProc.running) brightnessWriteProc.running = false
+    volumeWriteStall.stop()
+    volumeReadStall.stop()
+    brightnessWriteStall.stop()
+    if (volumeWriteProc.running) {
+      volumeWriteProc.running = false
+      volumeWriteKill.restart()
+    }
+    if (volumeReadProc.running) {
+      volumeReadProc.running = false
+      volumeReadKill.restart()
+    }
+    if (brightnessWriteProc.running) {
+      brightnessWriteProc.running = false
+      brightnessWriteKill.restart()
+    }
   }
 
   onEffectiveChanged: {
@@ -299,7 +357,11 @@ Scope {
     src._brightnessToken += 1
     src.expectBrightnessReadback = false
     brightnessDue.stop()
-    if (brightnessWriteProc.running) brightnessWriteProc.running = false
+    brightnessWriteStall.stop()
+    if (brightnessWriteProc.running) {
+      brightnessWriteProc.running = false
+      brightnessWriteKill.restart()
+    }
     var fresh = Controls.initialHud()
     fresh.volume = src.controls.volume
     src.controls = fresh
@@ -331,6 +393,34 @@ Scope {
   Timer { id: volumeReadDone; interval: 0; onTriggered: src.finishVolumeReadback() }
   Timer { id: brightnessWriteDone; interval: 0; onTriggered: src.finishBrightnessWrite() }
 
+  Timer {
+    id: volumeWriteStall
+    interval: Math.max(100, src.commandTimeout)
+    onTriggered: {
+      if (volumeWriteProc.running && src.volumeWriteToken === src._volumeToken)
+        src.failStalledProcess("volume", "Volume write timed out", volumeWriteProc, volumeWriteKill)
+    }
+  }
+  Timer { id: volumeWriteKill; interval: Math.max(50, src.killGrace); onTriggered: if (volumeWriteProc.running) volumeWriteProc.signal(9) }
+  Timer {
+    id: volumeReadStall
+    interval: Math.max(100, src.commandTimeout)
+    onTriggered: {
+      if (volumeReadProc.running && src.volumeReadToken === src._volumeToken)
+        src.failStalledProcess("volume", "Volume readback timed out", volumeReadProc, volumeReadKill)
+    }
+  }
+  Timer { id: volumeReadKill; interval: Math.max(50, src.killGrace); onTriggered: if (volumeReadProc.running) volumeReadProc.signal(9) }
+  Timer {
+    id: brightnessWriteStall
+    interval: Math.max(100, src.commandTimeout)
+    onTriggered: {
+      if (brightnessWriteProc.running && src.brightnessWriteToken === src._brightnessToken)
+        src.failStalledProcess("brightness", "Brightness write timed out", brightnessWriteProc, brightnessWriteKill)
+    }
+  }
+  Timer { id: brightnessWriteKill; interval: Math.max(50, src.killGrace); onTriggered: if (brightnessWriteProc.running) brightnessWriteProc.signal(9) }
+
   Process {
     id: volumeWriteProc
     command: src.volumeCommand
@@ -343,6 +433,8 @@ Scope {
       onStreamFinished: src.volumeWriteErrText = String(text || "")
     }
     onExited: function(exitCode, exitStatus) {
+      volumeWriteStall.stop()
+      volumeWriteKill.stop()
       src.volumeWriteExit = exitCode
       volumeWriteDone.restart()
     }
@@ -359,6 +451,8 @@ Scope {
       onStreamFinished: src.volumeReadErrText = String(text || "")
     }
     onExited: function(exitCode, exitStatus) {
+      volumeReadStall.stop()
+      volumeReadKill.stop()
       src.volumeReadExit = exitCode
       volumeReadDone.restart()
     }
@@ -375,6 +469,8 @@ Scope {
       onStreamFinished: src.brightnessWriteErrText = String(text || "")
     }
     onExited: function(exitCode, exitStatus) {
+      brightnessWriteStall.stop()
+      brightnessWriteKill.stop()
       src.brightnessWriteExit = exitCode
       brightnessWriteDone.restart()
     }

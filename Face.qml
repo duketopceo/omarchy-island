@@ -16,6 +16,7 @@ Text {
   readonly property string face: t.icon || t.faceHost === null ? Commons.Style.font.family : t.faceHost.uiFont
 
   font.family: t.face
+  textFormat: Text.PlainText
 
   Component.onCompleted: {
     var p = t.parent

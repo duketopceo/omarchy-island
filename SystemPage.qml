@@ -64,8 +64,7 @@ Item {
   readonly property bool hudCapable: root.islandSettings !== null && Hud.effective(root.islandSettings, root.shellText)
   readonly property var toolMap: root.island && root.island.tools !== undefined ? root.island.tools : null
   readonly property bool volumeToolOk: root.toolMap !== null && root.toolMap.wpctl === true
-  readonly property bool brightnessToolOk: root.toolMap === null ? false :
-    (root.toolMap.brightnessctl === undefined ? true : root.toolMap.brightnessctl === true)
+  readonly property bool brightnessToolOk: root.toolMap !== null && root.toolMap.brightnessctl === true
   readonly property string backlightName: {
     if (!root.island || !root.island.power || !root.island.power.backlights) return ""
     var list = root.island.power.backlights

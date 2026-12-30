@@ -313,7 +313,7 @@ Item {
 
   readonly property bool hudEffective: Hud.effective(root.settings, root.shellText)
   readonly property string backlightName: root.power.backlights && root.power.backlights.length > 0 ? String(root.power.backlights[0]) : ""
-  readonly property bool brightnessToolOk: root.tools.brightnessctl === undefined ? true : root.tools.brightnessctl === true
+  readonly property bool brightnessToolOk: root.tools.brightnessctl === true
   HudSource {
     id: hud
     effective: root.hudEffective

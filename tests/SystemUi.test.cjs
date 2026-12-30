@@ -600,7 +600,11 @@ test.after(async () => {
   if (h) await h.stop()
 })
 
-function baseQml(body, extraProps = '') {
+function baseQml(body, extraProps = '', island = {}) {
+  const settings = island.settings !== undefined
+    ? island.settings : { hud: true, driveActivity: false, vpnActivity: false }
+  const tools = island.tools !== undefined ? island.tools : { wpctl: true }
+  const power = island.power !== undefined ? island.power : { backlights: [] }
   return `
 import QtQuick 6.11
 import Quickshell
@@ -632,10 +636,10 @@ PanelWindow {
 
   QtObject {
     id: fakeIsland
-    property var settings: ({ hud: true, driveActivity: false, vpnActivity: false })
+    property var settings: (${JSON.stringify(settings)})
     property string shellText: JSON.stringify({ disabledPlugins: ["omarchy.osd"] })
-    property var tools: ({ wpctl: true })
-    property var power: ({ backlights: [] })
+    property var tools: (${JSON.stringify(tools)})
+    property var power: (${JSON.stringify(power)})
   }
 
   SystemPage {
@@ -870,6 +874,56 @@ test('controls interact with DND, merge volume writes with readback, hide bright
   assert.ok(probes.osdActive.texts.some(t => t.indexOf('HUD controls unavailable') >= 0))
 })
 
+
+test('brightness controls require probe brightnessctl === true with a backlight and fail closed when false or absent', { skip: SKIP || false }, async () => {
+  h.reset()
+  function gateQml(tools) {
+    return baseQml(`
+  Timer {
+    id: tick
+    interval: 50
+    repeat: true
+    running: true
+    property int ticks: 0
+    onTriggered: {
+      tick.ticks += 1
+      if (tick.ticks === 1) {
+        page.active = true
+        page.hud.ingest({ kind: "brightness", value: 300, max: 600 })
+      }
+      if (tick.ticks === 5) {
+        win.probe("gate", {
+          toolOk: page.brightnessToolOk,
+          available: page.hud.brightnessAvailable,
+          hudCapable: page.hudCapable,
+          backlights: page.backlightName,
+          texts: collectTexts(page)
+        })
+        win.probe("DONE", true)
+        Qt.quit()
+      }
+    }
+  }
+`, '', { tools: tools, power: { backlights: ['apple-panel-bl'] } })
+  }
+
+  const enabled = h.run(gateQml({ wpctl: true, brightnessctl: true }))
+  assert.equal(enabled.probes.ERROR, undefined, enabled.output)
+  assert.equal(enabled.probes.gate.toolOk, true)
+  assert.equal(enabled.probes.gate.hudCapable, true)
+  assert.equal(enabled.probes.gate.backlights, 'apple-panel-bl')
+  assert.equal(enabled.probes.gate.available, true)
+  assert.ok(enabled.probes.gate.texts.includes('Brightness'), JSON.stringify(enabled.probes.gate.texts))
+
+  for (const tools of [{ wpctl: true, brightnessctl: false }, { wpctl: true }]) {
+    const denied = h.run(gateQml(tools))
+    assert.equal(denied.probes.ERROR, undefined, denied.output)
+    assert.equal(denied.probes.gate.toolOk, false, JSON.stringify(tools))
+    assert.equal(denied.probes.gate.hudCapable, true)
+    assert.equal(denied.probes.gate.available, false, JSON.stringify(tools))
+    assert.ok(!denied.probes.gate.texts.includes('Brightness'), JSON.stringify(denied.probes.gate.texts))
+  }
+})
 
 test('stats source polls only while active, resets on leave, renders rows, and switches only switchable power profiles', { skip: SKIP || false }, async () => {
   h.reset()

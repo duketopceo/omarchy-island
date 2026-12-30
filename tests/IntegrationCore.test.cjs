@@ -460,8 +460,7 @@ Item {
 }
 `
 
-test('headless Home render wires media controls, opt-in lyrics, calendar panel, and reminders entry', { timeout: 40000 }, async () => {
-  if (SKIP_REASON) { test.skip(SKIP_REASON); return }
+test('headless Home render wires media controls, opt-in lyrics, calendar panel, and reminders entry', { skip: SKIP_REASON || false, timeout: 40000 }, async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'island-home-wire-'))
   let sway = null
   try {
@@ -479,8 +478,7 @@ test('headless Home render wires media controls, opt-in lyrics, calendar panel, 
   }
 })
 
-test('isolated full Island workflow wires U3-U6 pages, actions, persistence, and settings', { timeout: 60000 }, async () => {
-  if (SKIP_REASON) { test.skip(SKIP_REASON); return }
+test('isolated full Island workflow wires U3-U6 pages, actions, persistence, and settings', { skip: SKIP_REASON || false, timeout: 60000 }, async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'island-full-wire-'))
   let sway = null
   try {

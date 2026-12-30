@@ -15,6 +15,7 @@ const { pathToFileURL } = require('node:url')
 
 const repoRoot = path.resolve(__dirname, '..')
 const qmlTestRunner = '/usr/lib/qt6/bin/qmltestrunner'
+const SKIP_REASON = !fs.existsSync(qmlTestRunner) ? 'qmltestrunner is not installed' : ''
 
 const harness = `import QtQuick
 import QtTest
@@ -305,11 +306,7 @@ TestCase {
 }
 `
 
-test('headless QML render of MediaControls and MediaLyricsView', { timeout: 30000 }, () => {
-  if (!fs.existsSync(qmlTestRunner)) {
-    test.skip('qmltestrunner is not installed')
-    return
-  }
+test('headless QML render of MediaControls and MediaLyricsView', { skip: SKIP_REASON || false, timeout: 30000 }, () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'island-media-qml-'))
   const keepShots = process.env.ISLAND_MEDIA_SHOTS_DIR || ''
   try {
