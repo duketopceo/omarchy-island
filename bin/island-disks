@@ -1,0 +1,796 @@
+#!/usr/bin/env python3
+"""island-disks: removable-drive snapshots and UDisks actions for Island.
+
+Modes:
+  --once                         print one reconciled snapshot and exit
+  (default / --watch)            print the initial snapshot, then watch block
+                                 udev events (debounced/coalesced) and print a
+                                 snapshot only when it changes
+  --action ACTION --device PATH  run one UDisks action (mount, unmount, eject)
+                                 and print its JSON result
+
+Snapshots come from `lsblk -J -b` and optional /run/udev/data metadata. Only
+removable top-level disks appear; partitions are grouped under their disk.
+Nothing here auto-mounts, auto-unmounts, formats or forces an unmount. Eject
+unmounts every mounted target, verifies each unmount from a fresh lsblk read,
+and only then calls `udisksctl power-off` on the whole disk. Swap in use makes
+eject refuse. `--root` prefixes metadata reads only, for fixture tests.
+"""
+
+from __future__ import annotations
+
+import argparse
+import fcntl
+import json
+import os
+import re
+import select
+import shutil
+import signal
+import subprocess
+import sys
+import time
+
+LSBLK_FIELDS = "NAME,KNAME,PATH,TYPE,SUBSYSTEMS,TRAN,RM,HOTPLUG,MODEL,VENDOR,SIZE,FSTYPE,LABEL,UUID,MOUNTPOINTS,RO,MAJ:MIN"
+LSBLK_TIMEOUT = 4
+UDISKS_TIMEOUT = 15
+DEVICE_RE = re.compile(r"^/dev/[A-Za-z0-9][A-Za-z0-9._+-]*$")
+MAJMIN_RE = re.compile(r"^[0-9]+:[0-9]+$")
+UIDEV_RE = re.compile(r"\\x([0-9a-fA-F]{2})")
+STOP = False
+
+
+def _stop(signum, frame):
+    global STOP
+    STOP = True
+
+
+def _text(value):
+    if value is None:
+        return ""
+    return str(value).strip()
+
+
+def _truthy(value):
+    if value is True or value == 1:
+        return True
+    return str(value).strip().lower() in ("1", "true", "yes")
+
+
+def _size(value):
+    try:
+        n = int(value)
+    except (TypeError, ValueError):
+        return 0
+    return n if n > 0 else 0
+
+
+def _valid_device_path(path):
+    return isinstance(path, str) and bool(DEVICE_RE.match(path))
+
+
+def _mount_info(node):
+    """Real absolute mount points, plus whether [SWAP] is active."""
+    mounts = []
+    seen = set()
+    swap = False
+    raw = []
+    if isinstance(node.get("mountpoints"), list):
+        raw.extend(node.get("mountpoints"))
+    raw.append(node.get("mountpoint"))
+
+    def take(value):
+        nonlocal swap
+        if value == "[SWAP]":
+            swap = True
+            return
+        if not isinstance(value, str) or value == "" or value[0] != "/":
+            return
+        if "\x00" in value or value in seen:
+            return
+        seen.add(value)
+        mounts.append(value)
+
+    for value in raw:
+        take(value)
+    return mounts, swap
+
+
+def _udev_unescape(value):
+    def repl(match):
+        try:
+            return chr(int(match.group(1), 16))
+        except ValueError:
+            return match.group(0)
+    return UIDEV_RE.sub(repl, value)
+
+
+def read_udev_metadata(root, majmin):
+    """Best-effort metadata from /run/udev/data/bMAJ:MIN. Unreadable -> {}."""
+    if not isinstance(majmin, str) or not MAJMIN_RE.match(majmin):
+        return {}
+    path = os.path.join(root, "run", "udev", "data", "b" + majmin)
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as handle:
+            data = handle.read(262144)
+    except OSError:
+        return {}
+    out = {}
+    for line in data.splitlines():
+        if "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        if key.startswith("E:"):
+            key = key[2:]
+        if key:
+            out[key] = _udev_unescape(value)
+    return out
+
+
+def _nice_name(value):
+    return _text(value).replace("_", " ")
+
+
+def _node_target(node, fallback_type, root, meta_cache):
+    raw_path = _text(node.get("path"))
+    if not _valid_device_path(raw_path):
+        kname = _text(node.get("kname")) or _text(node.get("name"))
+        if not kname or "/" in kname:
+            return None
+        raw_path = "/dev/" + kname
+        if not _valid_device_path(raw_path):
+            return None
+    majmin = _text(node.get("maj:min")) or _text(node.get("majmin"))
+    meta = meta_cache.get(majmin)
+    if meta is None:
+        meta = read_udev_metadata(root, majmin)
+        meta_cache[majmin] = meta
+    mounts, swap = _mount_info(node)
+    return {
+        "path": raw_path,
+        "name": _text(node.get("name")) or _text(node.get("kname")) or raw_path[5:],
+        "type": _text(node.get("type")) or fallback_type,
+        "label": _text(node.get("label")) or _text(meta.get("ID_FS_LABEL")),
+        "fstype": _text(node.get("fstype")) or _text(meta.get("ID_FS_TYPE")),
+        "uuid": _text(node.get("uuid")) or _text(meta.get("ID_FS_UUID")),
+        "size": _size(node.get("size")),
+        "readOnly": _truthy(node.get("ro")),
+        "mounted": len(mounts) > 0,
+        "mountpoints": mounts,
+        "mountPath": mounts[0] if mounts else "",
+        "swap": swap or _truthy(node.get("swap")),
+    }
+
+
+def _has_disk_usage(node, meta):
+    mounts, swap = _mount_info(node)
+    return bool(
+        _text(node.get("fstype")) or _text(meta.get("ID_FS_TYPE")) or
+        _text(node.get("uuid")) or _text(node.get("label")) or mounts or swap
+    )
+
+
+def _collect_parts(children):
+    out = []
+    if not isinstance(children, list):
+        return out
+    for child in children:
+        if not isinstance(child, dict):
+            continue
+        if _text(child.get("type")).lower() == "part":
+            out.append(child)
+    return out
+
+
+def _is_removable(node):
+    transport = _text(node.get("tran")).lower()
+    subsystems = [s.strip().lower() for s in _text(node.get("subsystems")).split(":") if s.strip()]
+    return (
+        _truthy(node.get("rm")) or _truthy(node.get("hotplug")) or
+        transport in ("usb", "mmc") or "usb" in subsystems or "mmc" in subsystems
+    )
+
+
+def _drive_row(node, root, meta_cache):
+    dtype = _text(node.get("type")).lower()
+    if dtype not in ("disk", "rom"):
+        return None
+    if not _is_removable(node):
+        return None
+    path = _text(node.get("path"))
+    if not _valid_device_path(path):
+        return None
+    majmin = _text(node.get("maj:min")) or _text(node.get("majmin"))
+    disk_meta = meta_cache.get(majmin)
+    if disk_meta is None:
+        disk_meta = read_udev_metadata(root, majmin)
+        meta_cache[majmin] = disk_meta
+
+    partitions = []
+    for child in _collect_parts(node.get("children")):
+        part = _node_target(child, "part", root, meta_cache)
+        if part and part["path"] != path:
+            partitions.append(part)
+
+    targets = list(partitions)
+    if not partitions or _has_disk_usage(node, disk_meta):
+        own = _node_target(node, dtype, root, meta_cache)
+        if own:
+            own["type"] = "disk" if dtype == "disk" else dtype
+            targets = [own] + [t for t in targets if t["path"] != own["path"]]
+
+    # Empty card readers and optical slots with no media report size 0.
+    if _size(node.get("size")) <= 0 and not targets:
+        return None
+
+    all_mounts = []
+    mount_seen = set()
+    swap = False
+    for target in targets:
+        if target["swap"]:
+            swap = True
+        for mp in target["mountpoints"]:
+            if mp not in mount_seen:
+                mount_seen.add(mp)
+                all_mounts.append(mp)
+
+    label = _text(node.get("label")) or _text(disk_meta.get("ID_FS_LABEL"))
+    if not label:
+        for part in partitions:
+            if part["label"]:
+                label = part["label"]
+                break
+
+    model = _text(node.get("model")) or _nice_name(disk_meta.get("ID_MODEL"))
+    vendor = _text(node.get("vendor")) or _nice_name(disk_meta.get("ID_VENDOR"))
+    transport = _text(node.get("tran")).lower() or _text(disk_meta.get("ID_BUS")).lower()
+    return {
+        "path": path,
+        "name": _text(node.get("name")) or _text(node.get("kname")) or path[5:],
+        "type": dtype,
+        "label": label,
+        "model": model,
+        "vendor": vendor,
+        "fstype": _text(node.get("fstype")) or _text(disk_meta.get("ID_FS_TYPE")),
+        "uuid": _text(node.get("uuid")) or _text(disk_meta.get("ID_FS_UUID")),
+        "size": _size(node.get("size")),
+        "transport": transport,
+        "readOnly": _truthy(node.get("ro")),
+        "removable": True,
+        "mounted": len(all_mounts) > 0,
+        "mountpoints": all_mounts,
+        "mountPath": all_mounts[0] if all_mounts else "",
+        "swap": swap,
+        "partitions": partitions,
+        "targets": targets,
+    }
+
+
+def error_snapshot(message, source="lsblk"):
+    return {"ok": False, "source": source, "devices": [], "error": _text(message) or "disks helper failed"}
+
+
+def _run_lsblk(lsblk_cmd):
+    if not lsblk_cmd:
+        return None, "lsblk not found"
+    argv = [lsblk_cmd, "-J", "-b", "-o", LSBLK_FIELDS]
+    try:
+        proc = subprocess.run(argv, capture_output=True, text=True, timeout=LSBLK_TIMEOUT)
+    except FileNotFoundError:
+        return None, "lsblk not found: " + lsblk_cmd
+    except PermissionError:
+        return None, "lsblk is not executable: " + lsblk_cmd
+    except subprocess.TimeoutExpired:
+        return None, "lsblk timed out"
+    except OSError as exc:
+        return None, "lsblk failed to start: " + str(exc)
+    if proc.returncode != 0:
+        detail = _text(proc.stderr) or _text(proc.stdout)
+        msg = "lsblk exited " + str(proc.returncode)
+        if detail:
+            msg += ": " + detail[:1000]
+        return None, msg
+    try:
+        data = json.loads(proc.stdout)
+    except (TypeError, ValueError) as exc:
+        return None, "lsblk returned invalid JSON: " + str(exc)
+    if not isinstance(data, dict) or not isinstance(data.get("blockdevices"), list):
+        return None, "lsblk JSON has no blockdevices list"
+    return data, ""
+
+
+def build_snapshot(lsblk_cmd, root):
+    data, err = _run_lsblk(lsblk_cmd)
+    if data is None:
+        return error_snapshot(err)
+    devices = []
+    seen = set()
+    meta_cache = {}
+    for node in data["blockdevices"]:
+        if not isinstance(node, dict):
+            continue
+        row = _drive_row(node, root, meta_cache)
+        if row is None or row["path"] in seen:
+            continue
+        seen.add(row["path"])
+        devices.append(row)
+    devices.sort(key=lambda d: d["path"])
+    return {"ok": True, "source": "lsblk", "devices": devices, "error": ""}
+
+
+def _find_drive(snapshot, path):
+    for drive in snapshot.get("devices", []):
+        if drive["path"] == path:
+            return drive
+        for target in drive.get("targets", []):
+            if target["path"] == path:
+                return drive
+    return None
+
+
+def _find_target(drive, path):
+    if not drive:
+        return None
+    for target in drive.get("targets", []):
+        if target["path"] == path:
+            return target
+    return None
+
+
+def udisks_argv(udisks_cmd, command, path):
+    if command not in ("mount", "unmount", "power-off"):
+        return None
+    if not _valid_device_path(path):
+        return None
+    cmd = udisks_cmd or "udisksctl"
+    return [cmd, command, "-b", path, "--no-user-interaction"]
+
+
+def _command_error(stderr, stdout, fallback):
+    err = _text(stderr)
+    out = _text(stdout)
+    text = err or out
+    if text:
+        return text[:2000]
+    return fallback
+
+
+def _run_udisks(argv):
+    try:
+        proc = subprocess.run(argv, capture_output=True, text=True, timeout=UDISKS_TIMEOUT)
+    except FileNotFoundError:
+        return 127, "", "", "udisksctl not found: " + argv[0]
+    except PermissionError:
+        return 126, "", "", "udisksctl is not executable: " + argv[0]
+    except subprocess.TimeoutExpired:
+        return 124, "", "", "udisksctl " + argv[1] + " timed out"
+    except OSError as exc:
+        return 125, "", "", "udisksctl failed to start: " + str(exc)
+    return proc.returncode, _text(proc.stderr), _text(proc.stdout), ""
+
+
+def _action_result(action, path, ok, error="", changed=False, steps=None,
+                   state=None, drive=None, present=None):
+    result = {
+        "ok": bool(ok),
+        "action": action,
+        "path": path if _valid_device_path(path) else "",
+        "error": _text(error),
+        "changed": bool(changed),
+        "steps": steps if steps is not None else [],
+        "state": state,
+        "drive": drive,
+    }
+    if present is not None:
+        result["present"] = bool(present)
+    return result
+
+
+def _step_record(command, argv, exit_code, error=""):
+    return {
+        "command": command,
+        "argv": argv,
+        "exitCode": exit_code,
+        "error": _text(error),
+    }
+
+
+def _current_state(lsblk_cmd, root, device, drive_path=None):
+    """Best-effort authoritative state refs for a result. Never throws."""
+    snap = build_snapshot(lsblk_cmd, root)
+    if not snap["ok"]:
+        return None, None, None
+    drive = _find_drive(snap, drive_path or device)
+    target = _find_target(drive, device)
+    if drive is None and drive_path:
+        for item in snap["devices"]:
+            if item["path"] == drive_path:
+                drive = item
+                break
+    return drive, target, snap
+
+
+def _single_action(action, device, lsblk_cmd, udisks_cmd, root):
+    if action not in ("mount", "unmount"):
+        return _action_result(action, device, False, "unknown action: " + str(action))
+    if not _valid_device_path(device):
+        return _action_result(action, device, False, "invalid device path")
+    snap = build_snapshot(lsblk_cmd, root)
+    if not snap["ok"]:
+        return _action_result(action, device, False, "cannot read block devices: " + snap["error"])
+    drive = _find_drive(snap, device)
+    if drive is None:
+        return _action_result(action, device, False,
+                              "device is not an attached removable drive: " + device)
+    target = _find_target(drive, device)
+    if target is None:
+        return _action_result(action, device, False,
+                              device + " is not a mountable target on " + drive["path"],
+                              drive=drive, present=True)
+
+    if action == "mount" and target["mounted"]:
+        return _action_result(action, device, False,
+                              device + " is already mounted at " + (target["mountPath"] or "?"),
+                              state=target, drive=drive, present=True)
+    if action == "unmount" and not target["mounted"]:
+        return _action_result(action, device, False, device + " is not mounted",
+                              state=target, drive=drive, present=True)
+
+    if not udisks_cmd:
+        return _action_result(action, device, False, "udisksctl not found",
+                              state=target, drive=drive, present=True)
+    argv = udisks_argv(udisks_cmd, action, device)
+    if argv is None:
+        return _action_result(action, device, False, "invalid device path")
+    code, stderr, stdout, spawn_error = _run_udisks(argv)
+    if spawn_error:
+        step = _step_record(action, argv, code, spawn_error)
+        return _action_result(action, device, False, spawn_error, steps=[step],
+                              state=target, drive=drive, present=True)
+    if code != 0:
+        message = _command_error(stderr, stdout,
+                                 "udisksctl " + action + " failed (exit " + str(code) + ")")
+        step = _step_record(action, argv, code, message)
+        fresh_drive, fresh_target, _ = _current_state(lsblk_cmd, root, device)
+        return _action_result(action, device, False, message, steps=[step],
+                              state=fresh_target or target, drive=fresh_drive or drive,
+                              present=fresh_drive is not None)
+
+    step = _step_record(action, argv, 0, "")
+    fresh = build_snapshot(lsblk_cmd, root)
+    if not fresh["ok"]:
+        return _action_result(
+            action, device, False,
+            "udisksctl " + action + " succeeded but state could not be verified: " + fresh["error"],
+            steps=[step], state=target, drive=drive)
+    fresh_drive = _find_drive(fresh, device)
+    fresh_target = _find_target(fresh_drive, device)
+    if action == "mount":
+        if fresh_target is None or not fresh_target["mounted"] or not fresh_target["mountPath"]:
+            return _action_result(
+                action, device, False,
+                "udisksctl mount exited 0 but " + device + " is not mounted",
+                steps=[step], state=fresh_target, drive=fresh_drive,
+                present=fresh_drive is not None)
+        return _action_result(action, device, True, "", changed=True, steps=[step],
+                              state=fresh_target, drive=fresh_drive,
+                              present=fresh_drive is not None)
+
+    # unmount
+    if fresh_drive is None:
+        return _action_result(action, device, True, "", changed=True, steps=[step],
+                              state=None, drive=None, present=False)
+    if fresh_target is not None and fresh_target["mounted"]:
+        return _action_result(
+            action, device, False,
+            "udisksctl unmount exited 0 but " + device + " is still mounted at " +
+            (fresh_target["mountPath"] or "?"),
+            steps=[step], state=fresh_target, drive=fresh_drive, present=True)
+    return _action_result(action, device, True, "", changed=True, steps=[step],
+                          state=fresh_target, drive=fresh_drive, present=True)
+
+
+def _eject_action(device, lsblk_cmd, udisks_cmd, root):
+    if not _valid_device_path(device):
+        return _action_result("eject", device, False, "invalid device path")
+    snap = build_snapshot(lsblk_cmd, root)
+    if not snap["ok"]:
+        return _action_result("eject", device, False,
+                              "cannot read block devices: " + snap["error"])
+    drive = None
+    for item in snap["devices"]:
+        if item["path"] == device:
+            drive = item
+            break
+    if drive is None:
+        other = _find_drive(snap, device)
+        if other is not None:
+            return _action_result("eject", device, False,
+                                  "eject requires the whole drive path (" + other["path"] + "), not a partition",
+                                  state=_find_target(other, device), drive=other, present=True)
+        return _action_result("eject", device, False,
+                              "device is not an attached removable drive: " + device)
+    if drive.get("swap") or any(t.get("swap") for t in drive["targets"]):
+        return _action_result("eject", device, False, "cannot eject: swap is active on " + device,
+                              drive=drive, present=True)
+    if not udisks_cmd:
+        return _action_result("eject", device, False, "udisksctl not found",
+                              drive=drive, present=True)
+
+    steps = []
+    pending = [t["path"] for t in drive["targets"] if t["mounted"] and t["mountpoints"]]
+    observed = {t["path"]: t for t in drive["targets"]}
+    current_drive = drive
+
+    for path in pending:
+        # Re-read before each unmount so a target that is already unmounted is
+        # not touched, and a disappeared drive stops the eject.
+        check = build_snapshot(lsblk_cmd, root)
+        if not check["ok"]:
+            return _action_result("eject", device, False,
+                                  "cannot verify mount state before unmounting " + path +
+                                  ": " + check["error"],
+                                  steps=steps, drive=current_drive, present=True)
+        current_drive = _find_drive(check, device)
+        if current_drive is None:
+            return _action_result("eject", device, False,
+                                  "drive disappeared before unmounting " + path,
+                                  steps=steps, drive=None, present=False)
+        target = _find_target(current_drive, path)
+        if target is None or not target["mounted"]:
+            if target is not None:
+                observed[path] = target
+            continue
+        observed[path] = target
+
+        argv = udisks_argv(udisks_cmd, "unmount", path)
+        code, stderr, stdout, spawn_error = _run_udisks(argv)
+        if spawn_error:
+            steps.append(_step_record("unmount", argv, code, spawn_error))
+            return _action_result("eject", device, False, spawn_error, steps=steps,
+                                  state=target, drive=current_drive, present=True)
+        if code != 0:
+            message = _command_error(stderr, stdout,
+                                     "udisksctl unmount failed for " + path + " (exit " + str(code) + ")")
+            steps.append(_step_record("unmount", argv, code, message))
+            fresh_drive, fresh_target, _ = _current_state(lsblk_cmd, root, path, device)
+            return _action_result("eject", device, False, message, steps=steps,
+                                  state=fresh_target or target,
+                                  drive=fresh_drive or current_drive,
+                                  present=fresh_drive is not None)
+        steps.append(_step_record("unmount", argv, 0, ""))
+
+        after = build_snapshot(lsblk_cmd, root)
+        if not after["ok"]:
+            return _action_result(
+                "eject", device, False,
+                "unmounted " + path + " but could not verify state: " + after["error"],
+                changed=True, steps=steps, state=target, drive=current_drive, present=True)
+        current_drive = _find_drive(after, device)
+        if current_drive is None:
+            return _action_result("eject", device, False,
+                                  "drive disappeared during unmount of " + path,
+                                  changed=True, steps=steps, drive=None, present=False)
+        target = _find_target(current_drive, path)
+        observed[path] = target
+        if target is not None and target["mounted"]:
+            return _action_result(
+                "eject", device, False,
+                "udisksctl unmount exited 0 but " + path + " is still mounted at " +
+                (target["mountPath"] or "?"),
+                changed=True, steps=steps, state=target, drive=current_drive, present=True)
+
+    # Final authoritative check: no target (including one mounted concurrently)
+    # may remain mounted, and swap must still be inactive, before power-off.
+    final = build_snapshot(lsblk_cmd, root)
+    if not final["ok"]:
+        return _action_result("eject", device, False,
+                              "could not verify all mount points are unmounted: " + final["error"],
+                              changed=bool(steps), steps=steps, drive=current_drive, present=True)
+    current_drive = _find_drive(final, device)
+    if current_drive is None:
+        return _action_result("eject", device, False,
+                              "drive disappeared before power-off",
+                              changed=bool(steps), steps=steps, drive=None, present=False)
+    if current_drive.get("swap") or any(t.get("swap") for t in current_drive["targets"]):
+        return _action_result("eject", device, False, "cannot eject: swap is active on " + device,
+                              changed=bool(steps), steps=steps, drive=current_drive, present=True)
+    still_mounted = [t for t in current_drive["targets"] if t["mounted"] and t["mountpoints"]]
+    if still_mounted:
+        first = still_mounted[0]
+        return _action_result(
+            "eject", device, False,
+            "refusing power-off: " + first["path"] + " is still mounted at " +
+            (first["mountPath"] or "?"),
+            changed=bool(steps), steps=steps, state=first, drive=current_drive, present=True)
+
+    argv = udisks_argv(udisks_cmd, "power-off", device)
+    code, stderr, stdout, spawn_error = _run_udisks(argv)
+    if spawn_error:
+        steps.append(_step_record("power-off", argv, code, spawn_error))
+        return _action_result("eject", device, False, spawn_error, steps=steps,
+                              drive=current_drive, present=True)
+    if code != 0:
+        message = _command_error(stderr, stdout,
+                                 "udisksctl power-off failed (exit " + str(code) + ")")
+        steps.append(_step_record("power-off", argv, code, message))
+        fresh_drive, _, _ = _current_state(lsblk_cmd, root, device)
+        return _action_result("eject", device, False, message, changed=bool(steps), steps=steps,
+                              drive=fresh_drive or current_drive,
+                              present=fresh_drive is not None)
+    steps.append(_step_record("power-off", argv, 0, ""))
+
+    after = build_snapshot(lsblk_cmd, root)
+    if after["ok"]:
+        remaining = None
+        for item in after["devices"]:
+            if item["path"] == device:
+                remaining = item
+                break
+        return _action_result("eject", device, True, "", changed=True, steps=steps,
+                              state=None, drive=remaining, present=remaining is not None)
+    return _action_result("eject", device, True, "", changed=True, steps=steps,
+                          state=None, drive=None, present=None)
+
+
+def run_action(action, device, lsblk_cmd, udisks_cmd, root):
+    if action == "eject":
+        return _eject_action(device, lsblk_cmd, udisks_cmd, root)
+    return _single_action(action, device, lsblk_cmd, udisks_cmd, root)
+
+
+def _emit(obj):
+    try:
+        sys.stdout.write(json.dumps(obj, separators=(",", ":")) + "\n")
+        sys.stdout.flush()
+    except BrokenPipeError:
+        return False
+    return True
+
+
+def _canonical(obj):
+    return json.dumps(obj, sort_keys=True, separators=(",", ":"))
+
+
+def watch(lsblk_cmd, udevadm_cmd, root, debounce_ms):
+    if not lsblk_cmd:
+        _emit(error_snapshot("lsblk not found"))
+        return 1
+    if not udevadm_cmd:
+        _emit(error_snapshot("udevadm not found", "udev"))
+        return 1
+
+    monitor_argv = [udevadm_cmd, "monitor", "--udev", "--subsystem-match=block"]
+    try:
+        monitor = subprocess.Popen(
+            monitor_argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE, text=False,
+        )
+    except FileNotFoundError:
+        _emit(error_snapshot("udevadm not found: " + udevadm_cmd, "udev"))
+        return 1
+    except OSError as exc:
+        _emit(error_snapshot("udevadm monitor failed to start: " + str(exc), "udev"))
+        return 1
+
+    parent = os.getppid()
+    last = None
+    buffer = ""
+    pending_until = None
+    debounce = max(0, debounce_ms) / 1000.0
+    fd = monitor.stdout.fileno()
+    try:
+        flags = fcntl.fcntl(fd, fcntl.F_GETFL)
+        fcntl.fcntl(fd, fcntl.F_SETFL, flags | os.O_NONBLOCK)
+    except OSError:
+        pass
+
+    def emit_snapshot(snapshot):
+        nonlocal last
+        key = _canonical(snapshot)
+        if key == last:
+            return True
+        last = key
+        return _emit(snapshot)
+
+    try:
+        initial = build_snapshot(lsblk_cmd, root)
+        if not emit_snapshot(initial):
+            return 0
+        if not initial["ok"]:
+            return 1
+
+        while not STOP:
+            if os.getppid() != parent:
+                return 0
+            timeout = 0.5
+            if pending_until is not None:
+                timeout = max(0.0, min(0.5, pending_until - time.monotonic()))
+            try:
+                readable, _, _ = select.select([fd], [], [], timeout)
+            except (OSError, ValueError):
+                readable = []
+            if readable:
+                try:
+                    chunk = os.read(fd, 4096)
+                except BlockingIOError:
+                    chunk = b""
+                except OSError:
+                    chunk = b""
+                if not chunk:
+                    break
+                buffer += chunk.decode("utf-8", "replace")
+                while "\n" in buffer:
+                    line, buffer = buffer.split("\n", 1)
+                    if line.startswith("UDEV"):
+                        pending_until = time.monotonic() + debounce
+            if pending_until is not None and time.monotonic() >= pending_until:
+                pending_until = None
+                if not emit_snapshot(build_snapshot(lsblk_cmd, root)):
+                    return 0
+    finally:
+        if monitor.poll() is None:
+            monitor.terminate()
+            try:
+                monitor.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                monitor.kill()
+                monitor.wait(timeout=2)
+
+    if STOP:
+        return 0
+    try:
+        monitor.wait(timeout=1)
+    except subprocess.TimeoutExpired:
+        pass
+    stderr = ""
+    try:
+        stderr = _text(monitor.stderr.read().decode("utf-8", "replace"))
+    except (OSError, ValueError):
+        pass
+    msg = "udevadm monitor exited"
+    if monitor.returncode is not None:
+        msg += " (" + str(monitor.returncode) + ")"
+    if stderr:
+        msg += ": " + stderr[:500]
+    _emit(error_snapshot(msg, "udev"))
+    return 1
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Island removable-drive helper")
+    parser.add_argument("--once", action="store_true", help="print one snapshot and exit")
+    parser.add_argument("--watch", action="store_true", help="watch block udev events (default)")
+    parser.add_argument("--action", default="", help="mount, unmount or eject")
+    parser.add_argument("--device", default="", help="validated /dev device path for --action")
+    parser.add_argument("--lsblk", default="", help="lsblk executable path (tests)")
+    parser.add_argument("--udisksctl", default="", help="udisksctl executable path (tests)")
+    parser.add_argument("--udevadm", default="", help="udevadm executable path (tests)")
+    parser.add_argument("--root", default="/", help="prefix for /run/udev/data metadata reads")
+    parser.add_argument("--debounce-ms", type=int, default=200, help="udev event coalescing window")
+    args = parser.parse_args()
+
+    signal.signal(signal.SIGTERM, _stop)
+    signal.signal(signal.SIGINT, _stop)
+    try:
+        signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+    except (AttributeError, ValueError):
+        pass
+
+    lsblk_cmd = args.lsblk or shutil.which("lsblk") or ""
+    udisks_cmd = args.udisksctl or shutil.which("udisksctl") or ""
+    udevadm_cmd = args.udevadm or shutil.which("udevadm") or ""
+
+    if args.action:
+        result = run_action(args.action, args.device, lsblk_cmd, udisks_cmd, args.root)
+        _emit(result)
+        return 0 if result.get("ok") is True else 1
+    if args.once:
+        snapshot = build_snapshot(lsblk_cmd, args.root)
+        _emit(snapshot)
+        return 0 if snapshot["ok"] else 1
+    return watch(lsblk_cmd, udevadm_cmd, args.root, args.debounce_ms)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
