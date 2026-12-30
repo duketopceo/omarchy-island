@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
-"""Island calendar reader: the next 8 days of events as one JSON object.
+"""Island calendar reader: events in a range as one JSON object.
 
-Prints {"source": name, "events": [{"title", "start", "end", "url", "allDay"}]}
-with epoch-millisecond times, earliest first, at most 24. All-day events use
-local midnight as start and the next local midnight as exclusive end. "url" is
-a Zoom, Google Meet or Microsoft Teams https link found in the event, or "".
+Prints {"source": name, "events": [{"id", "title", "start", "end", "url",
+"allDay", "location", "description"}]} with epoch-millisecond times, earliest
+first. All-day events use local midnight as start and the next local midnight
+as exclusive end. "url" is an allowlisted https meeting link (Google Meet,
+Microsoft Teams, Teams Live, Zoom, Webex, Whereby, public Jitsi) found in the
+event, or "". "id" is a stable unique key for join/dismiss actions.
 
+An explicit range is --start and --end (epoch ms or ISO time; start inclusive,
+end exclusive). Without them the old default is used: now through 8 days.
 Sources, in order: Omarchy's calendar file
 (~/.local/state/omarchy/calendar-events.json, written by
 omarchy-calendar-sync-all), khal, gcalcli, evolution-data-server. The first
@@ -20,6 +24,7 @@ Errors go in an "error" field without event text. Always exits 0.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -35,10 +40,16 @@ from urllib.parse import urlsplit
 BACKSTOP_SECONDS = 40
 HORIZON_MS = 8 * 24 * 3600 * 1000
 DEFAULT_LENGTH_MS = 30 * 60 * 1000
-MAX_EVENTS = 24
+MAX_EVENTS = 500
 MAX_TITLE = 200
-MEETING_HOSTS = {"meet.google.com", "teams.microsoft.com", "teams.live.com", "zoom.us"}
-SUFFIX_HOSTS = {"zoom.us"}  # subdomains allowed too (us02web.zoom.us)
+MAX_LOCATION = 300
+MAX_DESCRIPTION = 4000
+MEETING_HOSTS = {
+    "meet.google.com", "teams.microsoft.com", "teams.live.com",
+    "zoom.us", "webex.com", "whereby.com", "meet.jit.si",
+}
+SUFFIX_HOSTS = {"zoom.us", "webex.com"}  # subdomains allowed too
+DANGEROUS_SCHEMES = ("javascript:", "data:", "vbscript:", "file:")
 URL_RE = re.compile(r"https?://[^\s<>\"']+", re.IGNORECASE)
 TRAILING = ".,;:!?)]}>'\""
 URL_FIELDS = ("url", "hangoutLink", "conferenceUrl", "meetingUrl", "conference", "location", "description", "notes")
@@ -46,6 +57,16 @@ URL_FIELDS = ("url", "hangoutLink", "conferenceUrl", "meetingUrl", "conference",
 # userinfo, no backslash (browsers read "a\.zoom.us" as host "a"), no
 # percent-escapes or other characters a URL parser might treat differently.
 NETLOC_RE = re.compile(r"[a-z0-9.-]+(?::[0-9]+)?", re.IGNORECASE)
+HOST_LABEL_RE = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
+
+
+def valid_host(host: str) -> bool:
+    if not host or len(host) > 253:
+        return False
+    labels = host.split(".")
+    if len(labels) < 2:
+        return False
+    return all(HOST_LABEL_RE.fullmatch(label) for label in labels)
 
 
 def meeting_url(*texts: object) -> str:
@@ -55,14 +76,28 @@ def meeting_url(*texts: object) -> str:
             continue
         for m in URL_RE.finditer(text):
             url = m.group(0).rstrip(TRAILING)
-            if "\\" in url:
+            if any(ord(ch) < 0x20 or ch in " \t\r\n\\\"" or ord(ch) == 0x7F for ch in url):
                 continue
+            if m.start() > 0:
+                prev = text[m.start() - 1]
+                if prev.isalnum() or prev in "/._-":
+                    continue
+                token = text[:m.start()].rsplit(None, 1)[-1].lower()
+                if token in DANGEROUS_SCHEMES:
+                    continue
             try:
                 parts = urlsplit(url)
                 host = (parts.hostname or "").lower()
+                port = parts.port
             except ValueError:
                 continue
-            if parts.scheme.lower() != "https" or not NETLOC_RE.fullmatch(parts.netloc):
+            if parts.scheme.lower() != "https" or parts.username is not None or parts.password is not None:
+                continue
+            if not NETLOC_RE.fullmatch(parts.netloc):
+                continue
+            if port is not None and not (1 <= port <= 65535):
+                continue
+            if not valid_host(host):
                 continue
             if host in MEETING_HOSTS or any(host.endswith("." + s) for s in SUFFIX_HOSTS):
                 return url
@@ -118,6 +153,22 @@ def parse_moment(text: object, day: object = None):
     return None
 
 
+def parse_bound(text: str) -> int:
+    """CLI range bound: epoch ms (seconds accepted when small), ISO or date."""
+    s = text.strip()
+    if re.fullmatch(r"-?\d+(?:\.\d+)?", s):
+        n = float(s)
+        return int(n if abs(n) > 1e11 else n * 1000)
+    try:
+        return int(datetime.fromisoformat(s.replace("Z", "+00:00")).timestamp() * 1000)
+    except ValueError:
+        pass
+    d = parse_date(s)
+    if d:
+        return int(datetime(d.year, d.month, d.day).timestamp() * 1000)
+    raise ValueError("invalid range")
+
+
 def local_midnight(ms: int) -> int:
     d = datetime.fromtimestamp(ms / 1000)
     return int(datetime(d.year, d.month, d.day).timestamp() * 1000)
@@ -144,8 +195,50 @@ def truthy(v: object) -> bool:
     return v is True
 
 
-def normalize(raw: dict, now: int):
-    """One raw event dict -> output event, or None when it does not qualify."""
+def plain_text(value: object, max_len: int, collapse: bool) -> str:
+    """Plain-text metadata: control characters removed, never HTML-parsed."""
+    if not isinstance(value, str):
+        return ""
+    s = value.replace("\r\n", "\n").replace("\r", "\n")
+    s = "".join(ch for ch in s if ch in "\n\t" or (ord(ch) >= 0x20 and ord(ch) != 0x7F))
+    if collapse:
+        s = " ".join(s.split())
+    else:
+        s = "\n".join(line.rstrip(" \t") for line in s.split("\n"))
+        s = re.sub(r"\n{3,}", "\n\n", s).strip()
+    if max_len > 0 and len(s) > max_len:
+        s = s[:max_len - 1] + "…"
+    return s
+
+
+def _text_field(raw: dict, keys: tuple[str, ...]) -> str:
+    for key in keys:
+        value = raw.get(key)
+        if isinstance(value, str) and value.strip():
+            return value
+    return ""
+
+
+def _raw_id(raw: dict) -> str:
+    for key in ("id", "uid", "eventId", "iCalUID"):
+        value = raw.get(key)
+        if isinstance(value, (str, int)) and not isinstance(value, bool) and str(value).strip():
+            return str(value).strip()
+    return ""
+
+
+def _event_id(ident: str, event: dict) -> str:
+    canonical = json.dumps([
+        ident, event["title"], event["start"], event["end"], event["allDay"],
+        event["url"], event["location"], event["description"],
+    ], ensure_ascii=False, separators=(",", ":"))
+    return "ev-" + hashlib.sha1(canonical.encode("utf-8")).hexdigest()[:16]
+
+
+def normalize(raw: dict, range_start: int, range_end: int | None = None):
+    """One raw event dict -> output event, or None when outside the range."""
+    if range_end is None:
+        range_end = range_start + HORIZON_MS
     if not isinstance(raw, dict):
         return None
     title = raw.get("title") or raw.get("summary") or ""
@@ -169,15 +262,30 @@ def normalize(raw: dict, now: int):
     else:
         end_ms = end[0] if end and not end[1] and end[0] > start[0] else start[0] + DEFAULT_LENGTH_MS
         start_ms = start[0]
-    if end_ms <= now or start_ms >= now + HORIZON_MS:
+    if end_ms <= range_start or start_ms >= range_end:
         return None
     url = meeting_url(*(raw.get(k) for k in URL_FIELDS))
-    return {"title": title, "start": start_ms, "end": end_ms, "url": url, "allDay": all_day}
+    event = {
+        "title": title, "start": start_ms, "end": end_ms, "url": url, "allDay": all_day,
+        "location": plain_text(raw.get("location"), MAX_LOCATION, True),
+        "description": plain_text(_text_field(raw, ("description", "notes")), MAX_DESCRIPTION, False),
+    }
+    event["id"] = _event_id(_raw_id(raw), event)
+    return event
 
 
-def finish(raws, now: int):
-    out = [e for e in (normalize(r, now) for r in raws) if e]
-    out.sort(key=lambda e: (e["start"], e["title"]))
+def finish(raws, range_start: int, range_end: int | None = None):
+    if range_end is None:
+        range_end = range_start + HORIZON_MS
+    out = [e for e in (normalize(r, range_start, range_end) for r in raws) if e]
+    out.sort(key=lambda e: (e["start"], e["title"], e["end"], e["id"]))
+    seen: dict[str, int] = {}
+    for e in out:
+        base = e["id"]
+        n = seen.get(base, 0) + 1
+        seen[base] = n
+        if n > 1:
+            e["id"] = f"{base}-{n}"
     return out[:MAX_EVENTS]
 
 
@@ -200,7 +308,7 @@ def run_tool(argv: list[str], deadline: float) -> str:
     return r.stdout
 
 
-def omarchy_source(now: int, deadline: float):
+def omarchy_source(range_start: int, range_end: int, deadline: float):
     state = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
     f = state / "omarchy" / "calendar-events.json"
     if not f.is_file():
@@ -218,13 +326,15 @@ def omarchy_source(now: int, deadline: float):
 KHAL_FIELDS = ["title", "start", "end", "location", "description", "url", "all-day"]
 
 
-def khal_source(now: int, deadline: float):
+def khal_source(range_start: int, range_end: int, deadline: float):
     if not shutil.which("khal"):
         raise Unavailable
     argv = ["khal", "list"]
     for k in KHAL_FIELDS:
         argv += ["--json", k]
-    argv += ["today", "8d"]
+    start_day = datetime.fromtimestamp(range_start / 1000).date().isoformat()
+    last_day = datetime.fromtimestamp(max(range_start, range_end - 1) / 1000).date().isoformat()
+    argv += [start_day, last_day]
     events = []
     for line in run_tool(argv, deadline).splitlines():
         line = line.strip()
@@ -238,11 +348,11 @@ def khal_source(now: int, deadline: float):
     return events
 
 
-def gcalcli_source(now: int, deadline: float):
+def gcalcli_source(range_start: int, range_end: int, deadline: float):
     if not shutil.which("gcalcli"):
         raise Unavailable
-    start = datetime.fromtimestamp(now / 1000).strftime("%Y-%m-%dT%H:%M")
-    end = datetime.fromtimestamp((now + HORIZON_MS) / 1000).strftime("%Y-%m-%dT%H:%M")
+    start = datetime.fromtimestamp(range_start / 1000).strftime("%Y-%m-%dT%H:%M")
+    end = datetime.fromtimestamp(range_end / 1000).strftime("%Y-%m-%dT%H:%M")
     argv = ["gcalcli", "--nocolor", "agenda", "--tsv", "--details", "location", "--details", "description",
             "--details", "conference", start, end]
     lines = [ln for ln in run_tool(argv, deadline).splitlines() if ln.strip()]
@@ -268,7 +378,7 @@ def gcalcli_source(now: int, deadline: float):
     return events
 
 
-def eds_source(now: int, deadline: float):
+def eds_source(range_start: int, range_end: int, deadline: float):
     """evolution-data-server through GObject introspection, when installed."""
     if os.environ.get("ISLAND_CALENDAR_NO_EDS"):
         raise Unavailable
@@ -281,7 +391,7 @@ def eds_source(now: int, deadline: float):
     except (ImportError, ValueError):
         raise Unavailable from None
     utc = ICalGLib.Timezone.get_utc_timezone()
-    start_s, end_s = now // 1000, (now + HORIZON_MS) // 1000
+    start_s, end_s = range_start // 1000, (range_end + 999) // 1000
     registry = EDataServer.SourceRegistry.new_sync(None)
     events = []
     for source in registry.list_enabled(EDataServer.SOURCE_EXTENSION_CALENDAR):
@@ -301,12 +411,14 @@ def eds_source(now: int, deadline: float):
         def add(comp, istart, iend, *_):
             summary = comp.get_summary()
             desc = [d.get_value() for d in (comp.get_descriptions() or []) if d]
+            uid = comp.get_uid() if hasattr(comp, "get_uid") else ""
             events.append({
                 "title": summary.get_value() if summary else "",
                 "start": moment(istart), "end": moment(iend),
                 "allDay": istart.is_date(),
                 "location": comp.get_location() or "", "description": " ".join(v for v in desc if v),
                 "url": comp.get_url() if hasattr(comp, "get_url") else "",
+                "uid": uid or "",
             })
             return True
 
@@ -320,20 +432,24 @@ def eds_source(now: int, deadline: float):
 SOURCES = [("omarchy", omarchy_source), ("khal", khal_source), ("gcalcli", gcalcli_source), ("eds", eds_source)]
 
 
-def read(now: int, deadline: float) -> dict:
+def read(now: int, deadline: float, range_start: int | None = None, range_end: int | None = None) -> dict:
     """The first source that exists and answers is the calendar, even with
     nothing due: later sources are not run on every poll (gcalcli would call
     Google each minute). A source whose tool fails falls through to the next."""
+    start = now if range_start is None else range_start
+    end = start + HORIZON_MS if range_end is None else range_end
+    if end <= start:
+        raise ValueError("invalid range")
     first_error = None
     for name, fn in SOURCES:
         try:
-            raws = fn(now, deadline)
+            raws = fn(start, end, deadline)
         except Unavailable:
             continue
         except RuntimeError as e:
             first_error = first_error or {"source": name, "events": [], "error": str(e)}
             continue
-        return {"source": name, "events": finish(raws, now)}
+        return {"source": name, "events": finish(raws, start, end)}
     return first_error or {"source": "none", "events": []}
 
 
@@ -348,11 +464,23 @@ def on_backstop(signum, frame):
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--now", type=int, default=None, help="epoch ms (tests)")
+    ap.add_argument("--start", default=None, help="range start, epoch ms or ISO (inclusive)")
+    ap.add_argument("--end", default=None, help="range end, epoch ms or ISO (exclusive)")
     ap.add_argument("--deadline", type=float, default=8.0, help="seconds per source tool")
     args = ap.parse_args()
     now = args.now if args.now is not None else int(time.time() * 1000)
     try:
-        out = read(now, args.deadline)
+        range_start = range_end = None
+        if args.start is not None or args.end is not None:
+            if args.start is None or args.end is None:
+                raise ValueError("invalid range")
+            range_start = parse_bound(args.start)
+            range_end = parse_bound(args.end)
+            if range_end <= range_start:
+                raise ValueError("invalid range")
+        out = read(now, args.deadline, range_start, range_end)
+    except ValueError as e:
+        out = {"source": "none", "events": [], "error": str(e)}
     except Exception as e:  # never crash the shell's poll
         out = {"source": "none", "events": [], "error": type(e).__name__}
     signal.alarm(0)
