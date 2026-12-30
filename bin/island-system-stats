@@ -1,0 +1,1064 @@
+#!/usr/bin/env python3
+"""Island system statistics helper: one JSON snapshot with explicit availability.
+
+Reads CPU counters from /proc/stat, memory from /proc/meminfo, battery facts
+from /sys/class/power_supply (falling back to UPower when sysfs is incomplete),
+and power-profile state from powerprofilesctl. Never fabricates a value: every
+metric is an object with `available`, `value`, `unit` and `reason`; optional
+battery facts are unavailable unless the source publishes a valid number.
+
+CPU percentages are deltas between two samples. The previous counters are kept
+in a small state file (default under XDG_RUNTIME_DIR; fixtures stay inside the
+fixture root). The first sample is `warming`, never 0%. Pass `--reset` on page
+entry so re-entry starts a fresh baseline. A counter decrease is treated as a
+32-bit wrap only when both samples fit in 32 bits; larger decreases are marked
+unavailable rather than reported as a bogus percentage.
+
+`--root DIR` (or ISLAND_SYSTEM_STATS_ROOT) prefixes every read path and confines
+external commands to DIR/bin, DIR/usr/bin and DIR/usr/sbin, so tests never read
+host state or run host tools. `--state FILE` (or ISLAND_SYSTEM_STATS_STATE)
+overrides the baseline path. Read-only apart from the baseline state file.
+Always exits 0 with one JSON object on stdout.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+from typing import Any
+
+SCHEMA_VERSION = 1
+DEADLINE_SECONDS = 8
+COMMAND_TIMEOUT_SECONDS = 2.0
+COUNTER_WRAP = 1 << 32
+CPU_FIELDS = 8  # user nice system idle iowait irq softirq steal; guest* are subsets
+BATTERY_FIELD_NAMES = (
+    "percent", "status", "chargePower", "timeRemaining", "health", "cycles",
+)
+BATTERY_UNITS = {
+    "percent": "%",
+    "status": "",
+    "chargePower": "W",
+    "timeRemaining": "s",
+    "health": "%",
+    "cycles": "",
+}
+UPOWER_STATES = {
+    "charging": "Charging",
+    "discharging": "Discharging",
+    "fully-charged": "Full",
+    "full": "Full",
+    "pending-charge": "Pending charge",
+    "pending-discharge": "Pending discharge",
+    "empty": "Empty",
+}
+
+
+class CommandResult:
+    def __init__(self, ok: bool, stdout: str, reason: str = "") -> None:
+        self.ok = ok
+        self.stdout = stdout
+        self.reason = reason
+
+
+def read_text(path: Path) -> str | None:
+    try:
+        return path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+
+
+def read_trim(path: Path) -> str | None:
+    text = read_text(path)
+    return None if text is None else text.strip()
+
+
+def metric(value: Any = None, unit: str = "", available: bool = False,
+           reason: str = "") -> dict[str, Any]:
+    return {
+        "available": available,
+        "value": value if available else None,
+        "unit": unit,
+        "reason": "" if available else reason,
+    }
+
+
+def find_command(name: str, dirs: list[str]) -> str | None:
+    for directory in dirs:
+        candidate = os.path.join(directory, name)
+        if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+            return candidate
+    return None
+
+
+def command_dirs(root: Path, fixture: bool) -> list[str]:
+    if fixture:
+        return [
+            str(root / "bin"),
+            str(root / "usr" / "bin"),
+            str(root / "usr" / "sbin"),
+        ]
+    dirs = [d for d in os.environ.get("PATH", "").split(os.pathsep) if d]
+    for extra in ("/usr/local/bin", "/usr/bin", "/usr/sbin", "/bin", "/sbin"):
+        if extra not in dirs:
+            dirs.append(extra)
+    return dirs
+
+
+def command_env(dirs: list[str]) -> dict[str, str]:
+    env = os.environ.copy()
+    env["LC_ALL"] = "C"
+    env["LANG"] = "C"
+    env["PATH"] = os.pathsep.join(dirs)
+    return env
+
+
+def run_command(path: str, args: list[str], env: dict[str, str]) -> CommandResult:
+    try:
+        result = subprocess.run(
+            [path, *args], capture_output=True, text=True, timeout=COMMAND_TIMEOUT_SECONDS,
+            stdin=subprocess.DEVNULL, env=env, check=False,
+        )
+    except subprocess.TimeoutExpired:
+        return CommandResult(False, "", "timeout")
+    except OSError:
+        return CommandResult(False, "", "error")
+    if result.returncode != 0:
+        return CommandResult(False, "", "failed")
+    return CommandResult(True, result.stdout, "")
+
+
+# ---- CPU ----
+
+def parse_cpu_stat(text: str) -> tuple[dict[str, list[int] | None], list[str]]:
+    parsed: dict[str, list[int] | None] = {}
+    order: list[str] = []
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        parts = line.split()
+        key = parts[0]
+        if key != "cpu" and re.fullmatch(r"cpu[0-9]+", key) is None:
+            continue
+        if key in parsed:
+            parsed[key] = None
+            continue
+        order.append(key)
+        values = parts[1:]
+        if len(values) < 4:
+            parsed[key] = None
+            continue
+        try:
+            numbers = [int(v) for v in values]
+        except ValueError:
+            parsed[key] = None
+            continue
+        if any(n < 0 for n in numbers):
+            parsed[key] = None
+            continue
+        numbers = (numbers + [0] * CPU_FIELDS)[:CPU_FIELDS]
+        parsed[key] = numbers
+    return parsed, order
+
+
+def counter_delta(previous: int, current: int) -> int | None:
+    if current >= previous:
+        return current - previous
+    # A 32-bit wrap is the only decrease that is math, not a reset.
+    if previous < COUNTER_WRAP and current < COUNTER_WRAP:
+        return current + COUNTER_WRAP - previous
+    return None
+
+
+def cpu_percent(previous: list[int], current: list[int]) -> tuple[float | None, str]:
+    diffs: list[int] = []
+    for index in range(CPU_FIELDS):
+        old = previous[index] if index < len(previous) else 0
+        new = current[index] if index < len(current) else 0
+        diff = counter_delta(old, new)
+        if diff is None:
+            return None, "counter_reset"
+        diffs.append(diff)
+    total = sum(diffs)
+    if total <= 0:
+        return None, "no_ticks"
+    idle = diffs[3] + diffs[4]
+    busy = total - idle
+    if busy < 0 or busy > total:
+        return None, "invalid"
+    return round(busy * 100.0 / total, 2), ""
+
+
+def load_cpu_state(path: Path) -> dict[str, Any]:
+    text = read_text(path)
+    if text is None:
+        return {}
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def save_cpu_state(path: Path, data: dict[str, Any]) -> None:
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+        tmp.write_text(json.dumps(data), encoding="utf-8")
+        os.replace(tmp, path)
+    except OSError:
+        pass
+
+
+def valid_counters(value: Any) -> list[int] | None:
+    if not isinstance(value, list) or len(value) < 4:
+        return None
+    if any(not isinstance(v, int) or isinstance(v, bool) or v < 0 for v in value):
+        return None
+    return (value + [0] * CPU_FIELDS)[:CPU_FIELDS]
+
+
+def cpu_unavailable(reason: str) -> dict[str, Any]:
+    return {
+        "available": False,
+        "state": "unavailable",
+        "reason": reason,
+        "usage": metric(None, "%", False, reason),
+        "cores": [],
+    }
+
+
+def build_cpu(root: Path, state_path: Path, reset: bool, now: int) -> tuple[dict[str, Any], bool]:
+    text = read_text(root / "proc" / "stat")
+    if text is None:
+        return cpu_unavailable("missing"), False
+    parsed, order = parse_cpu_stat(text)
+    boot_id = read_trim(root / "proc" / "sys" / "kernel" / "random" / "boot_id") or ""
+    previous_state = {} if reset else load_cpu_state(state_path)
+    previous_boot = str(previous_state.get("bootId", "") or "")
+    boot_changed = bool(previous_boot and boot_id and previous_boot != boot_id)
+    previous_cpu = {} if (reset or boot_changed) else previous_state.get("cpu", {})
+    if not isinstance(previous_cpu, dict):
+        previous_cpu = {}
+
+    new_cpu: dict[str, list[int]] = {}
+    for key, value in previous_cpu.items():
+        counters = valid_counters(value)
+        if counters is not None:
+            new_cpu[key] = counters
+
+    def evaluate(key: str) -> dict[str, Any]:
+        current_raw = parsed.get(key) if key in parsed else "__absent__"
+        if current_raw == "__absent__":
+            return metric(None, "%", False, "missing")
+        if current_raw is None:
+            return metric(None, "%", False, "malformed")
+        current = valid_counters(current_raw)
+        if current is None:
+            return metric(None, "%", False, "malformed")
+        new_cpu[key] = current
+        previous = valid_counters(previous_cpu.get(key))
+        if previous is None:
+            return metric(None, "%", False, "baseline")
+        percent, reason = cpu_percent(previous, current)
+        if percent is None:
+            return metric(None, "%", False, reason)
+        return metric(percent, "%", True, "")
+
+    usage = evaluate("cpu")
+    cores: list[dict[str, Any]] = []
+    for key in order:
+        if key == "cpu":
+            continue
+        core = evaluate(key)
+        cores.append({
+            "id": key,
+            "available": core["available"],
+            "value": core["value"],
+            "unit": "%",
+            "reason": core["reason"],
+        })
+
+    available = usage["available"] or any(c["available"] for c in cores)
+    warming = (not available and usage["reason"] == "baseline"
+               and all(c["reason"] == "baseline" for c in cores))
+    if available:
+        state = "ready"
+        reason = ""
+    elif warming:
+        state = "warming"
+        reason = "baseline"
+    else:
+        state = "unavailable"
+        reason = usage["reason"] or "unavailable"
+
+    snapshot = {
+        "available": available,
+        "state": state,
+        "reason": reason,
+        "usage": usage,
+        "cores": cores,
+    }
+    save_cpu_state(state_path, {
+        "version": 1,
+        "timestamp": now,
+        "bootId": boot_id,
+        "cpu": new_cpu,
+    })
+    return snapshot, True
+
+
+# ---- Memory ----
+
+def memory_unavailable(reason: str) -> dict[str, Any]:
+    return {
+        "available": False,
+        "state": "unavailable",
+        "reason": reason,
+        "fields": {
+            "total": metric(None, "bytes", False, reason),
+            "available": metric(None, "bytes", False, reason),
+            "used": metric(None, "bytes", False, reason),
+            "percent": metric(None, "%", False, reason),
+        },
+    }
+
+
+def parse_meminfo(text: str) -> dict[str, tuple[int | None, str]]:
+    values: dict[str, tuple[int | None, str]] = {}
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        match = re.match(r"^([A-Za-z0-9_()]+):\s*(.*)$", line)
+        if match is None:
+            continue
+        key, rest = match.group(1), match.group(2).strip()
+        if key not in ("MemTotal", "MemAvailable"):
+            continue
+        parts = rest.split()
+        if not parts or len(parts) > 2:
+            values[key] = (None, "malformed")
+            continue
+        number, unit = parts[0], parts[1] if len(parts) == 2 else ""
+        if re.fullmatch(r"[0-9]+", number) is None or unit not in ("", "kB"):
+            values[key] = (None, "malformed")
+            continue
+        values[key] = (int(number) * 1024, "")
+    return values
+
+
+def build_memory(root: Path) -> dict[str, Any]:
+    text = read_text(root / "proc" / "meminfo")
+    if text is None:
+        return memory_unavailable("missing")
+    values = parse_meminfo(text)
+
+    def direct(key: str) -> dict[str, Any]:
+        if key not in values:
+            return metric(None, "bytes", False, "missing")
+        value, reason = values[key]
+        if value is None:
+            return metric(None, "bytes", False, reason or "malformed")
+        return metric(value, "bytes", True, "")
+
+    total = direct("MemTotal")
+    available = direct("MemAvailable")
+
+    if total["available"] and available["available"]:
+        used_bytes = total["value"] - available["value"]
+        if used_bytes < 0:
+            used = metric(None, "bytes", False, "invalid")
+        else:
+            used = metric(used_bytes, "bytes", True, "")
+    elif not total["available"]:
+        used = metric(None, "bytes", False, "total_" + (total["reason"] or "unavailable"))
+    else:
+        used = metric(None, "bytes", False, "available_" + (available["reason"] or "unavailable"))
+
+    if used["available"] and total["value"] > 0:
+        percent = metric(round(used["value"] * 100.0 / total["value"], 1), "%", True, "")
+    elif not total["available"]:
+        percent = metric(None, "%", False, "total_" + (total["reason"] or "unavailable"))
+    elif not available["available"]:
+        percent = metric(None, "%", False, "available_" + (available["reason"] or "unavailable"))
+    else:
+        percent = metric(None, "%", False, "invalid")
+
+    fields = {"total": total, "available": available, "used": used, "percent": percent}
+    any_available = any(f["available"] for f in fields.values())
+    return {
+        "available": any_available,
+        "state": "ready" if any_available else "unavailable",
+        "reason": "" if any_available else (total["reason"] or available["reason"] or "malformed"),
+        "fields": fields,
+    }
+
+
+# ---- Battery ----
+
+def empty_battery_obs() -> dict[str, dict[str, Any]]:
+    return {
+        name: {"value": None, "reason": "missing", "direction": ""}
+        for name in BATTERY_FIELD_NAMES
+    }
+
+
+def set_obs(obs: dict[str, dict[str, Any]], name: str, value: Any,
+            direction: str = "") -> None:
+    obs[name] = {"value": value, "reason": "", "direction": direction}
+
+
+def fail_obs(obs: dict[str, dict[str, Any]], name: str, reason: str) -> None:
+    if obs[name]["value"] is None:
+        obs[name]["reason"] = reason
+
+
+def parse_signed_int(text: str) -> int | None:
+    if re.fullmatch(r"-?[0-9]+", text) is None:
+        return None
+    return int(text)
+
+
+def parse_unsigned_int(text: str) -> int | None:
+    if re.fullmatch(r"[0-9]+", text) is None:
+        return None
+    return int(text)
+
+
+def parse_percent_value(text: str) -> tuple[float | None, str]:
+    match = re.fullmatch(r"([0-9]+(?:\.[0-9]+)?)\s*%", text.strip())
+    if match is None:
+        return None, "malformed"
+    value = float(match.group(1))
+    if value < 0 or value > 100:
+        return None, "invalid"
+    return round(value, 1), ""
+
+
+def apply_state_sign(watts: float, state: str) -> float | None:
+    lower = state.lower()
+    if lower in ("charging", "pending-charge"):
+        return abs(watts)
+    if lower in ("discharging", "pending-discharge", "empty"):
+        return -abs(watts)
+    if lower in ("full", "fully-charged"):
+        return 0.0 if abs(watts) < 1e-9 else None
+    return watts
+
+
+def sysfs_time_remaining(base: Path, state_lower: str) -> tuple[int | None, str, str]:
+    raw_empty = read_trim(base / "time_to_empty_now")
+    raw_full = read_trim(base / "time_to_full_now")
+    parsed: dict[str, tuple[int | None, str, str]] = {}
+    malformed = False
+    for name, raw, direction in (("toEmpty", raw_empty, "toEmpty"),
+                                 ("toFull", raw_full, "toFull")):
+        if raw is None or raw == "":
+            parsed[name] = (None, "missing", direction)
+            continue
+        value = parse_unsigned_int(raw)
+        if value is None or value <= 0:
+            malformed = True
+            parsed[name] = (None, "malformed", direction)
+            continue
+        parsed[name] = (value, "", direction)
+    if state_lower == "charging":
+        order = ["toFull"]
+    elif state_lower == "discharging":
+        order = ["toEmpty"]
+    else:
+        order = ["toEmpty", "toFull"]
+    for name in order:
+        value, reason, direction = parsed[name]
+        if value is not None:
+            return value, "", direction
+    return None, ("malformed" if malformed else "missing"), ""
+
+
+def parse_sysfs_battery(root: Path) -> dict[str, Any] | None:
+    base_root = root / "sys" / "class" / "power_supply"
+    try:
+        names = sorted(os.listdir(base_root))
+    except OSError:
+        return None
+    for name in names:
+        base = base_root / name
+        if read_trim(base / "type") != "Battery":
+            continue
+        present = read_trim(base / "present")
+        if present is not None and present.lower() in ("0", "no", "false"):
+            continue
+        obs = empty_battery_obs()
+
+        raw_capacity = read_trim(base / "capacity")
+        if raw_capacity is None:
+            fail_obs(obs, "percent", "missing")
+        elif raw_capacity == "":
+            fail_obs(obs, "percent", "missing")
+        else:
+            capacity = parse_unsigned_int(raw_capacity)
+            if capacity is None or capacity > 100:
+                fail_obs(obs, "percent", "malformed" if capacity is None else "invalid")
+            else:
+                set_obs(obs, "percent", capacity)
+
+        raw_status = read_trim(base / "status")
+        status_value = ""
+        if raw_status is None or raw_status == "":
+            fail_obs(obs, "status", "missing")
+        elif len(raw_status) > 64:
+            fail_obs(obs, "status", "malformed")
+        else:
+            status_value = raw_status
+            set_obs(obs, "status", status_value)
+        state_lower = status_value.lower()
+
+        raw_power = read_trim(base / "power_now")
+        charge_power: float | None = None
+        power_reason = "missing"
+        if raw_power is not None and raw_power != "":
+            micro_watts = parse_signed_int(raw_power)
+            if micro_watts is None:
+                power_reason = "malformed"
+            else:
+                signed = apply_state_sign(micro_watts / 1_000_000.0, state_lower)
+                if signed is None:
+                    power_reason = "invalid"
+                else:
+                    charge_power = round(signed, 3)
+        else:
+            raw_current = read_trim(base / "current_now")
+            raw_voltage = read_trim(base / "voltage_now")
+            if raw_current not in (None, "") or raw_voltage not in (None, ""):
+                micro_amps = parse_signed_int(raw_current or "")
+                micro_volts = parse_signed_int(raw_voltage or "")
+                if micro_amps is None or micro_volts is None:
+                    power_reason = "malformed"
+                else:
+                    signed = apply_state_sign(
+                        micro_amps * micro_volts / 1_000_000_000_000.0, state_lower)
+                    if signed is None:
+                        power_reason = "invalid"
+                    else:
+                        charge_power = round(signed, 3)
+        if charge_power is not None:
+            set_obs(obs, "chargePower", charge_power)
+        else:
+            fail_obs(obs, "chargePower", power_reason)
+
+        remaining, remaining_reason, direction = sysfs_time_remaining(base, state_lower)
+        if remaining is not None:
+            set_obs(obs, "timeRemaining", remaining, direction)
+        else:
+            fail_obs(obs, "timeRemaining", remaining_reason)
+
+        raw_cycles = read_trim(base / "cycle_count")
+        if raw_cycles is None or raw_cycles == "":
+            fail_obs(obs, "cycles", "missing")
+        else:
+            cycles = parse_unsigned_int(raw_cycles)
+            if cycles is None:
+                fail_obs(obs, "cycles", "malformed")
+            else:
+                set_obs(obs, "cycles", cycles)
+
+        health: float | None = None
+        health_reason = "missing"
+        raw_health = read_trim(base / "health")
+        if raw_health is not None and raw_health != "":
+            match = re.fullmatch(r"([0-9]+(?:\.[0-9]+)?)\s*%?", raw_health)
+            if match is not None:
+                value = float(match.group(1))
+                if 0 < value <= 100:
+                    health = round(value, 1)
+                else:
+                    health_reason = "invalid"
+            # Textual values like "Good" carry no percentage; try full/design below.
+        if health is None:
+            for full_name, design_name in (
+                ("energy_full", "energy_full_design"),
+                ("charge_full", "charge_full_design"),
+            ):
+                full_raw = read_trim(base / full_name)
+                design_raw = read_trim(base / design_name)
+                full = parse_unsigned_int(full_raw or "")
+                design = parse_unsigned_int(design_raw or "")
+                if full is None or design is None or full <= 0 or design <= 0:
+                    continue
+                value = round(full * 100.0 / design, 1)
+                if 0 < value <= 100:
+                    health = value
+                    health_reason = ""
+                else:
+                    health_reason = "invalid"
+                break
+        if health is not None:
+            set_obs(obs, "health", health)
+        else:
+            fail_obs(obs, "health", health_reason)
+
+        return {"name": name, "obs": obs}
+    return None
+
+
+def parse_watts(text: str) -> float | None:
+    match = re.fullmatch(r"([+-]?[0-9]+(?:\.[0-9]+)?)\s*(W|mW|uW|µW|μW)", text.strip())
+    if match is None:
+        return None
+    value = float(match.group(1))
+    unit = match.group(2)
+    scale = {"W": 1.0, "mW": 1e-3, "uW": 1e-6, "µW": 1e-6, "μW": 1e-6}[unit]
+    return value * scale
+
+
+def parse_wh(text: str) -> float | None:
+    match = re.fullmatch(r"([0-9]+(?:\.[0-9]+)?)\s*(Wh|mWh|kWh)", text.strip())
+    if match is None:
+        return None
+    value = float(match.group(1))
+    scale = {"Wh": 1.0, "mWh": 1e-3, "kWh": 1000.0}[match.group(2)]
+    return value * scale
+
+
+def parse_duration_seconds(text: str) -> int | None:
+    tokens = re.findall(r"([0-9]+(?:\.[0-9]+)?)\s*([A-Za-z]+)", text)
+    if not tokens:
+        return None
+    total = 0.0
+    for number, unit in tokens:
+        lower = unit.lower()
+        if lower in ("s", "sec", "secs", "second", "seconds"):
+            scale = 1.0
+        elif lower in ("m", "min", "mins", "minute", "minutes"):
+            scale = 60.0
+        elif lower in ("h", "hr", "hrs", "hour", "hours"):
+            scale = 3600.0
+        elif lower in ("d", "day", "days"):
+            scale = 86400.0
+        else:
+            return None
+        total += float(number) * scale
+    seconds = int(round(total))
+    return seconds if seconds > 0 else None
+
+
+def canonical_upower_state(raw: str) -> str:
+    lower = raw.strip().lower()
+    return UPOWER_STATES.get(lower, "")
+
+
+def parse_upower_battery_output(text: str) -> dict[str, dict[str, Any]]:
+    properties: dict[str, str] = {}
+    for line in text.splitlines():
+        match = re.match(r"^\s+([A-Za-z][A-Za-z0-9 _-]*):\s*(.*?)\s*$", line)
+        if match is not None:
+            properties[match.group(1).strip()] = match.group(2).strip()
+    obs = empty_battery_obs()
+
+    raw_state = properties.get("state", "")
+    status = canonical_upower_state(raw_state)
+    if status == "":
+        fail_obs(obs, "status", "missing" if raw_state == "" else "malformed")
+    else:
+        set_obs(obs, "status", status)
+
+    raw_percentage = properties.get("percentage", "")
+    if raw_percentage == "":
+        fail_obs(obs, "percent", "missing")
+    else:
+        value, reason = parse_percent_value(raw_percentage)
+        if value is None:
+            fail_obs(obs, "percent", reason)
+        else:
+            set_obs(obs, "percent", value)
+
+    raw_rate = properties.get("energy-rate", "")
+    if raw_rate == "":
+        fail_obs(obs, "chargePower", "missing")
+    else:
+        watts = parse_watts(raw_rate)
+        if watts is None:
+            fail_obs(obs, "chargePower", "malformed")
+        elif status == "":
+            fail_obs(obs, "chargePower", "state_unavailable")
+        else:
+            signed = apply_state_sign(watts, raw_state)
+            if signed is None:
+                fail_obs(obs, "chargePower", "invalid")
+            else:
+                set_obs(obs, "chargePower", round(signed, 3))
+
+    time_empty = parse_duration_seconds(properties.get("time to empty", ""))
+    time_full = parse_duration_seconds(properties.get("time to full", ""))
+    state_lower = raw_state.strip().lower()
+    if state_lower in ("charging", "pending-charge"):
+        order = ["full"]
+    elif state_lower in ("discharging", "pending-discharge", "empty"):
+        order = ["empty"]
+    else:
+        order = ["empty", "full"]
+    remaining = None
+    direction = ""
+    for which in order:
+        if which == "empty" and time_empty is not None:
+            remaining, direction = time_empty, "toEmpty"
+            break
+        if which == "full" and time_full is not None:
+            remaining, direction = time_full, "toFull"
+            break
+    if remaining is not None:
+        set_obs(obs, "timeRemaining", remaining, direction)
+    else:
+        fail_obs(obs, "timeRemaining", "missing")
+
+    cycles_raw = properties.get("charge-cycles", properties.get("cycle-count", ""))
+    if cycles_raw == "":
+        fail_obs(obs, "cycles", "missing")
+    else:
+        cycles = parse_unsigned_int(cycles_raw)
+        if cycles is None:
+            fail_obs(obs, "cycles", "malformed")
+        else:
+            set_obs(obs, "cycles", cycles)
+
+    health: float | None = None
+    health_reason = "missing"
+    raw_capacity = properties.get("capacity", "")
+    if raw_capacity != "":
+        match = re.fullmatch(r"([0-9]+(?:\.[0-9]+)?)\s*%", raw_capacity)
+        if match is not None:
+            value = float(match.group(1))
+            if 0 < value <= 100:
+                health = round(value, 1)
+            else:
+                health_reason = "invalid"
+        else:
+            health_reason = "malformed"
+    if health is None:
+        full = parse_wh(properties.get("energy-full", ""))
+        design = parse_wh(properties.get("energy-full-design", ""))
+        if full is not None and design is not None and full > 0 and design > 0:
+            value = round(full * 100.0 / design, 1)
+            if 0 < value <= 100:
+                health = value
+                health_reason = ""
+            else:
+                health_reason = "invalid"
+    if health is not None:
+        set_obs(obs, "health", health)
+    else:
+        fail_obs(obs, "health", health_reason)
+    return obs
+
+
+def parse_upower_battery(dirs: list[str], env: dict[str, str],
+                         preferred_name: str) -> dict[str, Any] | None:
+    path = find_command("upower", dirs)
+    if path is None:
+        return None
+    listing = run_command(path, ["-e"], env)
+    if not listing.ok:
+        return None
+    candidates = [line.strip() for line in listing.stdout.splitlines()
+                  if line.strip() and "battery" in line.lower()]
+    if not candidates:
+        return None
+    chosen = ""
+    preferred_key = re.sub(r"[^a-z0-9]", "", preferred_name.lower())
+    if preferred_key:
+        for candidate in candidates:
+            if preferred_key in re.sub(r"[^a-z0-9]", "", candidate.lower()):
+                chosen = candidate
+                break
+    if chosen == "":
+        chosen = candidates[0]
+    details = run_command(path, ["-i", chosen], env)
+    if not details.ok:
+        return None
+    properties_text = details.stdout
+    present = ""
+    for line in properties_text.splitlines():
+        match = re.match(r"^\s+present:\s*(.*?)\s*$", line)
+        if match is not None:
+            present = match.group(1).strip().lower()
+            break
+    if present in ("no", "0", "false"):
+        return None
+    obs = parse_upower_battery_output(properties_text)
+    name = chosen.rsplit("/", 1)[-1]
+    for line in properties_text.splitlines():
+        match = re.match(r"^  native-path:\s*(.*?)\s*$", line)
+        if match is not None and match.group(1).strip():
+            name = match.group(1).strip()
+            break
+    return {"name": name, "obs": obs}
+
+
+def battery_unavailable() -> dict[str, Any]:
+    fields: dict[str, Any] = {}
+    for name in BATTERY_FIELD_NAMES:
+        fields[name] = {
+            "available": False,
+            "value": None,
+            "unit": BATTERY_UNITS[name],
+            "reason": "no_battery",
+            "source": "",
+        }
+        if name == "timeRemaining":
+            fields[name]["direction"] = ""
+    return {
+        "available": False,
+        "state": "absent",
+        "reason": "no_battery",
+        "name": "",
+        "fields": fields,
+    }
+
+
+def merge_battery(sysfs: dict[str, Any] | None, upower: dict[str, Any] | None) -> dict[str, Any]:
+    if sysfs is None and upower is None:
+        return battery_unavailable()
+    fields: dict[str, Any] = {}
+    any_valid = False
+    for name in BATTERY_FIELD_NAMES:
+        chosen = None
+        for source, found in (("sysfs", sysfs), ("upower", upower)):
+            if found is None:
+                continue
+            entry = found["obs"][name]
+            if entry["value"] is not None:
+                chosen = (source, entry)
+                break
+        if chosen is not None:
+            source, entry = chosen
+            field = {
+                "available": True,
+                "value": entry["value"],
+                "unit": BATTERY_UNITS[name],
+                "reason": "",
+                "source": source,
+            }
+            if name == "timeRemaining":
+                field["direction"] = entry.get("direction", "")
+            fields[name] = field
+            any_valid = True
+            continue
+        reasons: list[str] = []
+        for found in (sysfs, upower):
+            if found is not None:
+                reason = found["obs"][name]["reason"]
+                if reason and reason != "missing":
+                    reasons.append(reason)
+        field = {
+            "available": False,
+            "value": None,
+            "unit": BATTERY_UNITS[name],
+            "reason": reasons[0] if reasons else "missing",
+            "source": "",
+        }
+        if name == "timeRemaining":
+            field["direction"] = ""
+        fields[name] = field
+    name_value = ""
+    if sysfs is not None:
+        name_value = sysfs["name"]
+    elif upower is not None:
+        name_value = upower["name"]
+    return {
+        "available": True,
+        "state": "ready" if any_valid else "empty",
+        "reason": "" if any_valid else "no_valid_fields",
+        "name": name_value,
+        "fields": fields,
+    }
+
+
+# ---- Power profiles ----
+
+def parse_powerprofiles_list(text: str) -> tuple[list[str], list[str], str, bool]:
+    profiles: list[str] = []
+    drivers: list[str] = []
+    star_current = ""
+    for raw in text.splitlines():
+        line = raw.rstrip()
+        profile_match = re.match(r"^\s*(\*)?\s*([A-Za-z0-9][A-Za-z0-9_.-]*):\s*$", line)
+        if profile_match is not None:
+            star = profile_match.group(1) or ""
+            name = profile_match.group(2)
+            if name not in profiles:
+                profiles.append(name)
+            if star == "*":
+                star_current = name
+            continue
+        driver_match = re.match(r"^\s+[A-Za-z0-9_]*Driver:\s*(\S.*?)\s*$", line)
+        if driver_match is not None:
+            value = driver_match.group(1).strip()
+            if value:
+                drivers.append(value)
+    return profiles, drivers, star_current, len(profiles) > 0
+
+
+def build_power_profiles(dirs: list[str], env: dict[str, str]) -> dict[str, Any]:
+    path = find_command("powerprofilesctl", dirs)
+    if path is None:
+        return {
+            "available": False,
+            "state": "unavailable",
+            "reason": "missing",
+            "placeholder": None,
+            "switchable": False,
+            "current": {"available": False, "value": None, "unit": "", "reason": "missing"},
+            "profiles": {"available": False, "values": [], "unit": "", "reason": "missing"},
+        }
+    listing = run_command(path, ["list"], env)
+    current_result = run_command(path, ["get"], env)
+
+    profiles: list[str] = []
+    drivers: list[str] = []
+    star_current = ""
+    list_ok = False
+    list_reason = ""
+    if not listing.ok:
+        list_reason = listing.reason or "failed"
+    else:
+        profiles, drivers, star_current, list_ok = parse_powerprofiles_list(listing.stdout)
+        if not list_ok:
+            list_reason = "malformed"
+
+    current = ""
+    current_reason = ""
+    get_line = ""
+    if current_result.ok:
+        for raw in current_result.stdout.splitlines():
+            if raw.strip():
+                get_line = raw.strip()
+                break
+    if get_line and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", get_line):
+        current = get_line
+    elif star_current:
+        current = star_current
+    elif not current_result.ok:
+        current_reason = current_result.reason or "failed"
+    else:
+        current_reason = "missing"
+
+    placeholder: bool | None = None
+    if list_ok:
+        placeholder = bool(drivers) and all(v.lower() == "placeholder" for v in drivers)
+    switchable = bool(list_ok and placeholder is not True)
+    available = bool(list_ok or current)
+    if placeholder is True:
+        state = "placeholder"
+        reason = "placeholder_backend"
+    elif available:
+        state = "ready"
+        reason = ""
+    else:
+        state = "unavailable"
+        reason = list_reason or current_reason or "unavailable"
+
+    return {
+        "available": available,
+        "state": state,
+        "reason": reason,
+        "placeholder": placeholder,
+        "switchable": switchable,
+        "current": {
+            "available": bool(current),
+            "value": current if current else None,
+            "unit": "",
+            "reason": "" if current else current_reason or "missing",
+        },
+        "profiles": {
+            "available": list_ok,
+            "values": profiles if list_ok else [],
+            "unit": "",
+            "reason": "" if list_ok else list_reason or "missing",
+        },
+    }
+
+
+# ---- Snapshot ----
+
+def resolve_state_path(args: argparse.Namespace, root: Path, fixture: bool) -> Path:
+    if args.state:
+        return Path(args.state).expanduser()
+    env_state = os.environ.get("ISLAND_SYSTEM_STATS_STATE")
+    if env_state:
+        return Path(env_state).expanduser()
+    if fixture:
+        return root / "tmp" / "island-system-stats-state.json"
+    runtime = os.environ.get("XDG_RUNTIME_DIR")
+    base = Path(runtime) if runtime else Path(tempfile.gettempdir())
+    return base / f"island-system-stats-{os.getuid()}.json"
+
+
+def build_snapshot(args: argparse.Namespace) -> dict[str, Any]:
+    env_root = os.environ.get("ISLAND_SYSTEM_STATS_ROOT")
+    root_arg = args.root if args.root is not None else env_root
+    fixture = root_arg is not None and root_arg != "/"
+    root = Path(root_arg).expanduser() if root_arg else Path("/")
+    now = args.now if args.now is not None else int(time.time() * 1000)
+    dirs = command_dirs(root, fixture)
+    env = command_env(dirs)
+    state_path = resolve_state_path(args, root, fixture)
+
+    cpu, _saved = build_cpu(root, state_path, args.reset, now)
+    memory = build_memory(root)
+
+    sysfs_battery = parse_sysfs_battery(root)
+    need_upower = sysfs_battery is None or any(
+        sysfs_battery["obs"][name]["value"] is None for name in BATTERY_FIELD_NAMES
+    )
+    upower_battery = None
+    if need_upower:
+        preferred = sysfs_battery["name"] if sysfs_battery is not None else ""
+        upower_battery = parse_upower_battery(dirs, env, preferred)
+    battery = merge_battery(sysfs_battery, upower_battery)
+    power_profiles = build_power_profiles(dirs, env)
+
+    return {
+        "schema": SCHEMA_VERSION,
+        "timestamp": now,
+        "cpu": cpu,
+        "memory": memory,
+        "battery": battery,
+        "powerProfiles": power_profiles,
+    }
+
+
+def on_backstop(signum: int, frame: Any) -> None:
+    raise TimeoutError("backstop")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--root", default=None, help="fixture root (default /)")
+    parser.add_argument("--state", default="", help="CPU baseline state file")
+    parser.add_argument("--reset", action="store_true", help="discard CPU baseline")
+    parser.add_argument("--now", type=int, default=None, help="epoch ms (tests)")
+    args = parser.parse_args()
+    try:
+        out = build_snapshot(args)
+    except Exception as exc:  # never crash the shell's poll
+        now = args.now if args.now is not None else int(time.time() * 1000)
+        out = {"schema": SCHEMA_VERSION, "timestamp": now, "error": type(exc).__name__}
+    signal.alarm(0)
+    sys.stdout.write(json.dumps(out, ensure_ascii=False) + "\n")
+    return 0
+
+
+if __name__ == "__main__":
+    signal.signal(signal.SIGALRM, on_backstop)
+    signal.alarm(DEADLINE_SECONDS)
+    sys.exit(main())
