@@ -79,8 +79,8 @@ open surface and has three regions under the notch band.
 - Right: **Reminders** when reminders are enabled with the live pending count,
   **Timer**, **Record** (a red square while recording is active), **Settings**,
   and the real battery percentage and gauge. Battery stays hidden until a real
-  reading has been seen. Reminders opens the Reminders subpage rather than a
-  top-level chip.
+  reading has been seen; when known, clicking it opens the System page. Reminders
+  opens the Reminders subpage rather than a top-level chip.
 - Unavailable controls are disabled. No decorative buttons open dead actions.
 
 ### Left: player or quick actions
@@ -152,16 +152,20 @@ open surface and has three regions under the notch band.
 | Shelf | Files dropped on the island, optional persistent storage across restarts, reverse ordering, multi-select actions, open, show in folder, copy path and remove. |
 | Calendar | Four-week calendar page with previous/next/today navigation, day selection, event list and EventDetail with join and dismiss actions. A Reminders button opens the reminders subpage. |
 | Reminders | Pending `omarchy-reminder` list with create, clear-all, open-native-overlay and refresh actions, busy/error state and empty state. |
-| Settings | Grouped Activities, Appearance, Media, Calendar, Shelf and System controls. |
+| System | Extra page with Controls (DND/Focus, volume/mute, brightness when controllable), Stats, Drives, VPN and Camera. Opened from the Home battery and Settings System Controls; never a top-level chip. |
+| Settings | Grouped Activities, Appearance, Media, Calendar, Shelf and System controls, plus the System Controls entry button. |
 
-`Pages.js` fixes utility chip order: Home, Messages, Shelf, Settings. Home and
-Settings always exist; Timer, Calendar and Reminders are always reachable pages
-but are never chips. Calendar opens from the Home calendar panel; Reminders
-opens from the Home reminders entry or the Calendar page header. Messages
-requires the setting and readable Blip state. Shelf requires the setting.
-Screen Recording joins the page set only while recording is active. Tabs are
-frozen while the card is open. Unknown or hidden IPC requests fall back to the
-first available page.
+`Pages.js` fixes utility chip order: Home, Messages, Shelf, Settings. Home,
+Settings, Timer, Calendar, Reminders and System always exist as reachable
+pages; Timer, Calendar, Reminders and System are never chips. Calendar opens
+from the Home calendar panel; Reminders opens from the Home reminders entry or
+the Calendar page header; System opens from the Home battery button (only with
+a known battery) or Settings → System → System Controls. Messages requires the
+setting and readable Blip state. Shelf requires the setting. Screen Recording
+joins the page set only while recording is active. Tabs are frozen while the
+card is open. Unknown or hidden IPC requests fall back to the first available
+page. System is hosted in the shared Card only while the card is open on page
+`system`; its child sections open explicitly inside the page.
 
 ## Blip integration
 
@@ -228,9 +232,10 @@ Settings live in Island's entry in `~/.config/omarchy/shell.json` under
 `plugins`. Writes go through the shell's plugin-entry update, preserving the
 full object. Missing keys take defaults; unknown keys are preserved. The page
 uses six navigable groups: Activities, Appearance, Media, Calendar, Shelf and
-System. Every toggle and choice belongs to exactly one group. Boolean defaults
-follow the table; numeric values clamp to typed bounds; enum values accept only
-listed options.
+System. Every toggle and choice belongs to exactly one group; the System group
+also has one System Controls button that opens the System page and adds no
+setting key. Boolean defaults follow the table; numeric values clamp to typed
+bounds; enum values accept only listed options.
 
 | Key | Default | UI | Effect |
 |---|---|---|---|
@@ -238,9 +243,11 @@ listed options.
 | `webArt` | true | Media: Web album art | Fetch album art from the web when the player gives none. |
 | `lyrics` | false | Media: Lyrics (opt-in) | Opt-in lyric lookup through `bin/island-lyrics` and the Home lyrics pane. |
 | `charging` | true | System: Charging | Charging activity and alert. |
-| `hud` | true | System: Volume HUD | Take over volume/brightness HUD only when Omarchy's OSD is not already providing it. |
+| `hud` | true | System: Volume HUD | Interactive volume/mute/brightness HUD and System controls, only when `omarchy.osd` is disabled in shell.json's `disabledPlugins`. |
 | `privacy` | true | System: Privacy dots | Mic and camera in-use dots. |
 | `bluetooth` | true | System: Bluetooth | Connected-device activity and alert. |
+| `driveActivity` | true | System: Drive activity | Global removable-drive watcher and one persistent drive activity. Off: no watcher; opening Drives takes one `--once` snapshot. |
+| `vpnActivity` | true | System: VPN activity | Global low-rate VPN status polling. Off: no polling and no automatic read; Refresh in the VPN section reads status once. |
 | `calendar` | true | Calendar: Calendar | Calendar poll, current-event alert, Home calendar and Calendar page. |
 | `reminders` | true | Calendar: Reminders | Pending `omarchy-reminder` activity, count, Home entry and Reminders page. |
 | `hideAllDay` | false | Calendar: Hide all-day on Home | Hides all-day rows in the Home calendar panel only. |
@@ -270,8 +277,12 @@ promoted activity stays primary while it remains live.
   player reports them, optional web art and album art tint for Home, plus
   opt-in lyrics state.
 - **Charging**: charging state and time to full from the system battery.
-- **Volume and brightness HUD**: active only when Omarchy's OSD is not holding
-  that job.
+- **Volume and brightness HUD**: active only when `hud` is on and Omarchy's
+  OSD is disabled; interactive drag, wheel, keyboard step and mute controls.
+- **Focus**: one persistent activity exactly while reported DND is on. Its
+  action opens System Controls and asks for confirmation before turning DND off.
+- **Drive activity**: one persistent activity while a removable drive is present
+  and `driveActivity` is enabled. Its action opens the System Drives section.
 - **Privacy**: two dots in the ears when a PipeWire capture stream or camera is
   in use.
 - **Bluetooth**: headset activity and connection alerts.
@@ -301,8 +312,18 @@ through `omarchy-shell notifications isDnd` before deciding. `quiet.json` is
 watched only as a change trigger, never parsed as truth. While DND is on,
 automatic transient alerts are suppressed, not queued, and their event key is
 consumed so clearing DND never replays them. Persistent activities such as a
-running timer are unaffected. Manual previews are non-automatic and still show
-under DND.
+running timer and Focus are unaffected. Manual previews are non-automatic and
+still show under DND.
+
+The System Controls section writes DND through `omarchy-shell notifications
+setDnd on|off`, then always reconciles by re-reading `isDnd`. A failed write
+keeps the last reported state, shows the helper error, and reconciles again; no
+cached checkmark or optimistic state survives. The Focus activity is derived
+from the reported DND state, not stored or replayed: it appears once while DND
+is on, remains active while the System page and card are closed, and disappears
+as soon as the read-back reports DND off. Activating Focus opens System
+Controls with a `Turn off Focus?` confirmation (`Keep` or `Turn off`); only
+`Turn off` writes `setDnd off`, and `Keep` leaves Focus active.
 
 Calendar event `EventDetail` carries join and dismiss actions: join uses the
 allowlisted `xdg-open` path, and dismiss records the event key through
@@ -310,6 +331,123 @@ allowlisted `xdg-open` path, and dismiss records the event key through
 shown again. The edge light follows the same alert id: a new alert sweeps
 once; an activity with numeric progress fills the line; otherwise the light is
 off.
+
+## System page
+
+System is an extra page on the shared card grid, never a top-level chip. It is
+hosted by `Card.qml` only while the card is open on page `system`, with a fixed
+340 px page body (420 px total card height including the utility header and
+bottom padding). `Island.qml` exposes `systemViewLive` and `systemSection`; `state`
+includes `system.available`, `system.live`, `system.section`, the drives/VPN
+enabled flags and whether each shared source is active, watching or polling.
+
+### Controls, DND and Focus
+
+Controls shows Do Not Disturb, Focus state and the shared volume/mute controls;
+brightness appears only when a controllable backlight and helper are available.
+DND availability requires a successful service read. The DND button is
+available only then and never appears as a dead control. Focus confirmation
+appears only while DND is reported on and available. The Focus activity is
+derived from the authoritative DND source, not from a local flag, so external
+DND changes reconcile on the next read and failed writes show the actual
+reported level and error.
+
+### Interactive HUD
+
+The HUD is opt-in through both gates: `hud` must be true and shell.json must
+list `omarchy.osd` in `disabledPlugins`. Otherwise no interactive HUD is shown
+and the System Controls section explains that the HUD is unavailable.
+
+While active, volume, mute and brightness HUDs accept pointer drag, wheel steps,
+keyboard Left/Down/Right/Up steps and `M` mute; Escape cancels a pending write.
+Rapid drag updates merge into the latest target. One write per kind is in
+flight at a time, stale echoes are suppressed while a write or read-back is
+pending, and the actual level is re-read after completion. A failed write keeps
+the actual previous level and displays the helper error. Brightness controls
+stay hidden when `island-probe` reports no controllable backlight or the
+brightness helper is unavailable; volume remains usable independently. All
+HUD controls are backed by the shared `HudSource` and real `wpctl` or
+`brightnessctl` commands.
+
+### Stats
+
+The Stats section runs `bin/island-system-stats` only while the section is
+live. The first run uses `--reset` for a fresh CPU baseline; subsequent samples
+use a 2 s interval while visible. Leaving the section stops the helper and timer
+and clears the in-memory snapshot and series; re-entry starts a fresh baseline.
+The helper returns explicit availability for each field. A warming CPU sample
+is not shown as zero, malformed sources mark only affected metrics unavailable,
+missing/unsupported battery facts are hidden, and placeholder power-profile
+backends hide switches while still showing a reported current value. Power
+profile switches are offered only for a real non-placeholder backend, write
+through `powerprofilesctl`, and re-read after the action. No stats history is
+written to disk.
+
+### Drives
+
+`Island.qml` owns one global `DrivesSource`. After shell.json has loaded, a
+true `driveActivity` setting starts `bin/island-disks --watch` with Island; the
+watcher runs while System is closed, emits one persistent drive activity while
+a removable device is present, and stops with the shell. Opening System Drives
+refreshes the enabled source with one `--once` snapshot without starting a
+second watcher. The activity action opens System on the Drives section, and
+removing the device removes the activity.
+
+When `driveActivity` is false no watcher starts and no drive activity is shown;
+opening Drives takes exactly one `--once` snapshot and renders that attached
+device list. Row actions are explicit mount, unmount, eject and open-path
+actions through `bin/island-disks`; there is no automatic mount, no formatting
+and no `--force`. Mount/unmount/eject re-read state after completion, a busy
+device keeps its row and real error, and eject refuses until all mount points
+are released. Non-removable internal disks never appear.
+
+### VPN
+
+`Island.qml` owns one global `VpnSource` backed by `bin/island-vpn`. With
+`vpnActivity` true it refreshes on page entry and polls at a low fixed 30 s
+cadence while enabled, even when System is closed. Disabling VPN activity stops
+polling immediately; no background VPN helper runs while disabled. With
+`vpnActivity` false, opening the VPN section shows the disabled notice and does
+not run an automatic read; one explicit Refresh performs the single status
+read. While enabled, the global source keeps polling and retaining state after
+the page closes; when disabled, leaving the section releases status/action
+processes and clears page state.
+
+The helper reports only installed, configured, readable providers (Tailscale
+and NordVPN), their real connection state and server when reported, and
+per-provider errors. Absent/unconfigured providers produce no row and the
+helper invokes no provider CLI for them. Connect and
+Disconnect are available only for known states, invoke the provider CLI
+without `sudo`, and always re-read status afterward; permission/group failures
+remain visible, and transitional states hide the actions. Island does not
+offer Tailscale authentication flows, exit-node selection, NordVPN account
+setup, or infer duration from observation time.
+
+### Camera
+
+`SystemPage.qml` owns the `MirrorPage.qml` `Loader`. It is active only while
+System is live on section `camera`; no camera helper or capture starts at
+window load, System entry, or any other section. Entering Camera explicitly
+runs `omarchy-capture-webcam-list`; an empty list shows the unavailable state
+without constructing a capture object. `MirrorPage` receives the real `island`,
+`active` and `fullscreen` bindings. Back restores the previous section and
+releases the page; leaving Camera, switching sections or closing the card
+unloads the loader and stops capture. A fullscreen transition (the shell's
+fullscreen step-aside) deactivates the page, releases the camera, and returns
+the section to Controls without restarting capture while fullscreen; after
+leaving fullscreen the user must enter Camera explicitly again. Device removal
+and player errors release capture and show unavailable/error state. The camera
+is display-only: Island never snapshots, records or retains frames, and no
+placeholder preview is shown when a real camera is unavailable.
+
+### Storage and exclusions
+
+Island adds no history/cache files for System. DND/Focus, HUD levels, drive and
+VPN status, stats samples and camera frames live in memory or derive from live
+services; only Island's settings entry in `shell.json` is written by these
+surfaces, and shelf storage remains governed by `shelfPersist`. There are no
+privilege-escalation helpers, automatic drive actions, VPN auth/exit-node/account
+flows, fake battery/health metrics, or camera snapshot/record/retention paths.
 
 ## IPC
 
@@ -323,6 +461,7 @@ $QS ipc call island open messages
 $QS ipc call island open shelf
 $QS ipc call island open calendar
 $QS ipc call island open reminders
+$QS ipc call island open system
 $QS ipc call island open settings
 $QS ipc call island close
 $QS ipc call island focus
@@ -340,18 +479,36 @@ battery, calendar (including weekStart, weekOffset, loading and error),
 reminder count/activity, shelf row count/busy/loading/loaded/error/persist/
 reverse, focusEvent, pill/card rectangles, detached bubble, gesture state,
 presentation including `cardSurface`, window geometry, DND state (`on`, `known`,
-`reason`), alert queue count and dismissed count.
+`reason`, `available`, `error`), system page state (`available`, `live`,
+`section`, `drivesEnabled`, `vpnEnabled`, `drivesActive`, `drivesWatching`,
+`vpnActive`, `vpnPolling`), alert queue count and dismissed count.
 
 ## Remaining omissions
 
-This build integrates the shared core surfaces through User Shelf. Not yet
-integrated from the parity plan: the System controls page and interactive HUD
-controls (U7), expanded system statistics and battery facts (U8), camera mirror
-page (U9), removable drive activity (U10), and VPN provider integration (U11).
-Per-reminder cancellation is intentionally absent because `omarchy-reminder`
-exposes only create, list and clear-all. Favorites are absent because MPRIS has
-no interoperable operation. Apple-only AirDrop, Face ID, Apple Calendar/Reminders,
-Shortcuts, Liquid Glass and haptics are not attempted.
+This build integrates the shared core surfaces through U11. These limits are
+intentional, not hidden placeholders:
+
+- **Camera:** the isolated headless suite verifies lifecycle with an empty
+  device fixture and cannot prove live frames on this host. Run the camera
+  mirror compatibility check and an explicit live-device smoke test before
+  treating live preview as validated. The UI never shows a placeholder preview
+  when no real camera is available, and it never snapshots, records or retains
+  frames.
+- **Live hardware/provider smoke:** drives, VPN, battery/stats and HUD were
+  validated against fake helpers in temp directories, not the live machine.
+  Real mount/eject, Tailscale/NordVPN connection and audio/brightness writes
+  require an explicit live smoke with restoration.
+- **VPN scope:** no Tailscale authentication/login flow, no exit-node
+  selection, no NordVPN account setup, no duration inferred from observation
+  time, and no `sudo` or privilege-escalation commands.
+- **Drives:** no auto-mount, formatting, repartitioning or `--force`; eject
+  refuses while any mount point is busy. Internal non-removable disks are
+  excluded.
+- **Reminders:** per-reminder cancellation is absent because
+  `omarchy-reminder` exposes only create, list and clear-all.
+- **Media:** favorites are absent because MPRIS has no interoperable operation.
+- **Apple-only:** AirDrop, Face ID, Apple Calendar/Reminders, Shortcuts, Liquid
+  Glass and haptics are not attempted.
 
 ## Tests and validation
 
@@ -362,31 +519,43 @@ omarchy plugin validate .
 
 The Node suite covers pure modules and helpers: geometry/layout, pages,
 calendar week/day logic and DST/all-day windows, helper JSON/URL rules, audio,
-clock, Blip parsing, palette, recording, shelf, timer, HUD, charging, Bluetooth
-and privacy, plus the shared interaction model: `Activity.js` slot holding and
-bubble geometry, `Alert.js` queue/dismissal/DND rules, `Gesture.js` axis lock and
-capability gating, `Motion.js` animation scaling, cross-module Island
-integration scenarios, typed Settings groups, and isolated QML/ui tests for
-media/lyrics, calendar, reminders and shelf. `IntegrationCore.test.cjs` adds
-isolated headless renders and wiring checks for Home media/lyrics/calendar/
-reminders plus Calendar, Reminders and Shelf card pages.
+clock, Blip parsing, palette, recording, shelf, timer, HUD, System controls,
+System stats, drives, VPN, camera, charging, Bluetooth and privacy, plus the
+shared interaction model: `Activity.js` slot holding and bubble geometry,
+`Alert.js` queue/dismissal/DND rules, `Gesture.js` axis lock and capability
+gating, `Motion.js` animation scaling, cross-module Island integration scenarios,
+typed Settings groups, and isolated QML/ui tests for media/lyrics, calendar,
+reminders, shelf and System surfaces. `IntegrationCore.test.cjs` adds isolated
+headless renders and wiring checks for Home media/lyrics/calendar/reminders plus
+Calendar, Reminders and Shelf card pages. `SystemIntegration.test.cjs` adds
+isolated headless proof for System entry from Home battery and Settings, Focus
+activity and confirmation, DND write/read-back failure recovery, HUD drag/
+keyboard/mute/read-back/failure behavior, stats start/stop/reset, global drives
+watcher vs disabled snapshot, VPN polling vs disabled explicit Refresh,
+camera lifecycle/release, and OSD-gated disabled helpers. All helper scripts
+used by that file are fakes in temporary directories; no live shell, config,
+audio, drive, VPN or camera state is touched.
 `omarchy plugin validate` checks manifest shape only; it does not compile QML.
 Runtime proof requires loading the plugin in Quickshell.
 
 ## Files
 
 - `Island.qml`: service entry, settings, sources, alerts, Blip, audio, timer,
-  recording, lyrics/shelf/calendar/reminder wiring, IPC.
+  recording, lyrics/shelf/calendar/reminder/system wiring, global DND, HUD,
+  drives and VPN ownership, Focus activity, IPC.
 - `IslandWindow.qml`: per-screen layer-shell window, one-body shape, input,
-  motion, pointer hover rules, focus event and commit sizing.
+  motion, pointer hover rules, focus event, activity-to-System section routing
+  and commit sizing.
 - `Pill.qml`, `ActivityBubble.qml`, `Card.qml`, `HomeView.qml`: compact ears,
-  detached secondary bubble, open-surface router with gestures and
-  Boring-style Home.
+  detached secondary bubble, interactive HUD, open-surface router with gestures,
+  System page host and Boring-style Home with clickable battery entry.
 - `MediaControls.qml`, `MediaLyricsView.qml`: self-contained media transport,
   seek/mode controls and opt-in lyrics pane.
 - `CalendarHomePanel.qml`, `CalendarPage.qml`, `EventDetail.qml`: Home calendar
   column, four-week calendar page and event detail with join/dismiss actions.
 - `RemindersPage.qml`: reminder create, list, clear, overlay and refresh UI.
+- `SystemPage.qml`, `MirrorPage.qml`, `CameraSource.qml`: System controls,
+  stats, drives, VPN and camera subpages plus camera lifecycle.
 - `MessagesPage.qml`, `ShelfPage.qml`, `SettingsPage.qml`: utility pages.
 - `TimerSetupView.qml`, `TimerView.qml`, `ScreenRecordingView.qml`,
   `AlertView.qml`: DynamicNotch live surfaces and alerts.
@@ -394,17 +563,21 @@ Runtime proof requires loading the plugin in Quickshell.
   `ChargingStatus.qml`, `DnButton.qml`, `EmptyState.qml`: shared UI pieces.
 - `ShelfSource.qml`, `HudSource.qml`, `PrivacySource.qml`, `ChargingSource.qml`,
   `BluetoothSource.qml`, `CalendarSource.qml`, `ReminderSource.qml`,
-  `MediaSource.qml`, `DndSource.qml`, `PollSource.qml`: activity, DND and state
-  sources.
+  `SystemStatsSource.qml`, `DrivesSource.qml`, `VpnSource.qml`,
+  `MediaSource.qml`, `DndSource.qml`, `PollSource.qml`: activity, DND, system
+  and state sources.
 - Pure ES5 modules for geometry, clock, motion, hover, presentation, pages,
   settings, calendar, reminders, activities, alerts, gestures, timer,
-  recording, audio, palette, Blip, media, lyrics and shelf.
+  recording, audio, palette, Blip, media, lyrics, shelf, System controls,
+  System stats, drives, VPN and camera.
 - `tests/*.test.cjs`: Node checks for pure modules and helper scripts,
   including `Activity`, `Alert`, `Gesture`, `Island` integration, `Settings`,
-  media/lyrics, calendar, reminders, shelf and integration core.
+  media/lyrics, calendar, reminders, shelf, System controls/stats/drives/VPN/
+  camera, integration core and System integration.
 - `bin/island-probe`, `bin/island-camera`, `bin/island-calendar`,
   `bin/island-audio`, `bin/island-record`, `bin/island-shelf`,
-  `bin/island-lyrics`: local probes, stores and actions.
+  `bin/island-lyrics`, `bin/island-disks`, `bin/island-vpn`,
+  `bin/island-system-stats`: local probes, stores and actions.
 
 The old dashboard pages, `NowPlayingView.qml` and `QuickPanel.qml` were
 removed.

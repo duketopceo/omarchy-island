@@ -29,7 +29,8 @@ var GROUPS = [
   ] },
   { id: "system", title: "System", toggles: [
     { key: "hud", label: "Volume HUD" }, { key: "charging", label: "Charging" },
-    { key: "privacy", label: "Privacy dots" }, { key: "bluetooth", label: "Bluetooth" }
+    { key: "privacy", label: "Privacy dots" }, { key: "bluetooth", label: "Bluetooth" },
+    { key: "driveActivity", label: "Drive activity" }, { key: "vpnActivity", label: "VPN activity" }
   ] }
 ]
 var TOGGLE_DEFAULTS = { lyrics: false, hideAllDay: false, shelfPersist: true, shelfReverse: false }

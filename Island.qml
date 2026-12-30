@@ -14,6 +14,7 @@ import "Calendar.js" as Calendar
 import "Timer.js" as TimerLogic
 import "Record.js" as Record
 import "Audio.js" as Audio
+import "SystemControls.js" as SystemControls
 
 // The Island's service (the plugin's only entry point): loads settings and the
 // capability probe, creates one IslandWindow per screen (the notch body, live
@@ -32,6 +33,17 @@ Item {
   // The pages open cards are showing now, e.g. ["music"]; kept up to date by the windows.
   property var openPages: []
   function pageOpen(id) { return root.openPages.indexOf(id) >= 0 }
+  // The System page's live visibility and section, kept by Card so global
+  // drives/VPN sources know when their section is on screen.
+  property bool systemViewLive: false
+  property string systemSection: "controls"
+  function setSystemView(live, section) {
+    var on = live === true
+    var s = section === undefined || section === null || String(section) === "" ? "controls" : String(section)
+    if (root.systemViewLive === on && root.systemSection === s) return
+    root.systemViewLive = on
+    root.systemSection = s
+  }
 
   readonly property string pluginId: manifest && manifest.id ? String(manifest.id) : "io.github.duketopceo.island"
 
@@ -117,7 +129,14 @@ Item {
   }
   readonly property bool dndOn: dnd.on
   readonly property bool dndKnown: dnd.known
+  readonly property bool dndAvailable: dnd.available
   readonly property string dndReason: dnd.reason
+  readonly property string dndError: dnd.error
+  function toggleDnd() { return dnd.toggle() }
+  function refreshDnd(cb) { return dnd.refresh(cb) }
+  // Persistent Focus activity while reported DND is on. One object, tied to
+  // the reconciled service state so closing a page never drops it.
+  readonly property var focusActivity: SystemControls.focusActivity(root.dndKnown === true && root.dndOn === true)
 
   MediaSource {
     id: media
@@ -282,11 +301,37 @@ Item {
   }
 
   readonly property bool hudEffective: Hud.effective(root.settings, root.shellText)
+  readonly property string backlightName: root.power.backlights && root.power.backlights.length > 0 ? String(root.power.backlights[0]) : ""
+  readonly property bool brightnessToolOk: root.tools.brightnessctl === undefined ? true : root.tools.brightnessctl === true
   HudSource {
     id: hud
     effective: root.hudEffective
-    backlight: root.power.backlights && root.power.backlights.length > 0 ? String(root.power.backlights[0]) : ""
+    backlight: root.backlightName
+    volumeWritable: root.tools.wpctl === true
+    brightnessWritable: root.brightnessToolOk && root.backlightName !== ""
   }
+  // Shared handles for the System page and the compact HUD controls.
+  readonly property var hudSource: hud
+
+  // Global drives watcher / VPN poller owned by Island, not by the page.
+  // Wait for shell.json to load so disabled preferences never start a helper
+  // from the default settings during startup. With activity enabled they run
+  // with the shell even when System is closed; with it disabled drives take
+  // one --once snapshot on page entry and VPN performs no read until Refresh.
+  DrivesSource {
+    id: drivesGlobal
+    enabled: root.entryExists && root.settings.driveActivity === true
+    active: root.entryExists && (root.settings.driveActivity === true ||
+            (root.systemViewLive && root.systemSection === "drives"))
+  }
+  VpnSource {
+    id: vpnGlobal
+    enabled: root.entryExists && root.settings.vpnActivity === true
+    active: root.entryExists && (root.settings.vpnActivity === true ||
+            (root.systemViewLive && root.systemSection === "vpn"))
+  }
+  readonly property var drivesSource: drivesGlobal
+  readonly property var vpnSource: vpnGlobal
 
   // ---- pages: Home, Blip Messages, Shelf, Settings and calendar subpages ----
   readonly property bool calendarOn: root.settings.calendar === true
@@ -491,11 +536,13 @@ Item {
     shelf: root.settings.shelf === true,
     calendar: root.settings.calendar === true,
     reminders: root.settings.reminders === true,
-    recording: root.recordingActive
+    recording: root.recordingActive,
+    system: true
   })
   readonly property var pageLive: ({
     messages: root.messages.live,
-    shelf: shelf.live
+    shelf: shelf.live,
+    system: root.systemViewLive
   })
 
   onOpenedChanged: {
@@ -514,7 +561,8 @@ Item {
   readonly property var activities: [hud.activity, root.recordingActivity(), media.activity,
                                      root.timerActivity(), charging.activity,
                                      bluetooth.activity, calendar.activity,
-                                     reminder.activity, shelf.activity]
+                                     reminder.activity, shelf.activity,
+                                     drivesGlobal.activity, root.focusActivity]
   property real activityClock: Date.now()
   onActivitiesChanged: root.activityClock = Date.now()
 
@@ -553,7 +601,10 @@ Item {
     var list = root.activities
     for (var i = 0; i < list.length; i++) {
       var a = list[i]
-      if (a && a.active) out.push({ id: a.id, priority: a.priority, text: a.text, card: a.card, timerPhase: a.timerPhase, timerSeconds: a.timerSeconds })
+      if (a && a.active) out.push({ id: a.id, priority: a.priority, text: a.text, card: a.card,
+                                    timerPhase: a.timerPhase, timerSeconds: a.timerSeconds,
+                                    kind: a.kind, level: a.level, page: a.page, section: a.section,
+                                    action: a.action })
     }
     return out
   }
@@ -716,7 +767,14 @@ Item {
                   loaded: root.shelfLoaded, error: root.shelfError,
                   persist: root.settings.shelfPersist === true,
                   reverse: root.settings.shelfReverse === true }
-      s.dnd = { on: root.dndOn, known: root.dndKnown, reason: root.dndReason }
+      s.dnd = { on: root.dndOn, known: root.dndKnown, reason: root.dndReason,
+                available: root.dndAvailable, error: root.dndError }
+      s.system = { available: root.pageAvail.system === true, live: root.systemViewLive,
+                   section: root.systemSection,
+                   drivesEnabled: root.settings.driveActivity === true,
+                   vpnEnabled: root.settings.vpnActivity === true,
+                   drivesActive: drivesGlobal.active, drivesWatching: drivesGlobal.watching,
+                   vpnActive: vpnGlobal.active, vpnPolling: vpnGlobal.polling }
       s.alertQueue = root.alertModel && root.alertModel.items ? root.alertModel.items.length : 0
       s.alertDismissed = root.alertModel && root.alertModel.dismissed ? Object.keys(root.alertModel.dismissed).length : 0
       out.push(s)

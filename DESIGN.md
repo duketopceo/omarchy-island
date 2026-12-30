@@ -13,9 +13,13 @@ No upstream source is copied.
 Parity is not complete. Boring's upstream card is 640 x 190; this Home is
 intentionally 720 x 224 for the Omarchy layout and screenshot target. Lyrics
 are implemented as an opt-in pane backed by the real helper; favorites remain
-absent because MPRIS has no interoperable operation. The System controls page
-and interactive HUD controls (U7), expanded system statistics (U8), camera mirror
-(U9), removable drives (U10) and VPN providers (U11) are not integrated yet.
+absent because MPRIS has no interoperable operation. The System page (U7-U11)
+is integrated as an extra page on the shared grid: DND writes/readback and
+Focus activity, interactive HUD, gated system statistics, removable-drive
+watcher/actions, low-rate VPN polling/actions, and the camera mirror lifecycle.
+Explicit exclusions: no VPN authentication/exit-node/account flows, no sudo or
+privilege escalation, no automatic drive mount/format/force, no camera
+snapshot/record/retention, and no live-hardware claim from fixture-only tests.
 No macOS-only feature is faked or shown as a dead control.
 
 ## Geometry (`Geom.js`, `Notch.js`)
@@ -30,7 +34,7 @@ All geometry is in logical pixels.
 | No-cutout pill width | 220 idle/media | Capsule floor, not the notched shape |
 | Ear growth | Content-driven | Clamped to the screen margin in `Notch.js` |
 | Home card | 720 x 224 | Clamped to screen width minus 16 |
-| Utility card | 640 wide | 190–420 tall, measured from content; Calendar and Reminders use a fixed 344 px card height |
+| Utility card | 640 wide | 190–420 tall, measured from content; Calendar and Reminders use a fixed 344 px card height; System uses a fixed 420 px total (340 px page body + 72 px header + 8 px bottom) |
 | Timer setup | 362 x 167 | Built-in panel; screen clamped |
 | Running Timer | 372 x 92 | Built-in panel; screen clamped |
 | Screen recording | 332 x 92 | Built-in panel; screen clamped |
@@ -147,21 +151,30 @@ the capsule floor.
   step by 10 (ms/%); close delay steps by 50 ms. Pointer wheel scroll is
   clamped to content. Selecting a group notifies the window so the open card
   commits the selected group's height instead of clipping taller groups.
+- System page uses five section tabs (`Controls`, `Stats`, `Drives`, `VPN`,
+  `Camera`) in a 28 px row above a scrollable content area offset by 36 px.
+  Control plates use 12 px corners; the DND/Focus plate is 56 px tall. When
+  Camera is active the section tabs and normal controls are hidden and the
+  mirror occupies the page body.
 
 ## Pages (`Pages.js`)
 
 The page set is Home, Messages, Shelf, Settings, Timer, Screen Recording,
-Calendar and Reminders. Home, Timer, Calendar, Reminders and Settings always
-exist as reachable pages; Calendar and Reminders do not become chips.
+Calendar, Reminders and System. Home, Timer, Calendar, Reminders, System and
+Settings always exist as reachable pages; Calendar, Reminders and System do not
+become chips.
 
 - `PAGE_IDS` fixes utility chip order: Home, Messages, Shelf, Settings.
-- `EXTRA_IDS` holds Timer, Screen Recording, Calendar and Reminders.
-- `ALWAYS` marks Home (`music`), Settings, Timer, Calendar and Reminders.
+- `EXTRA_IDS` holds Timer, Screen Recording, Calendar, Reminders and System.
+- `ALWAYS` marks Home (`music`), Settings, Timer, Calendar, Reminders and
+  System.
 - Messages exists when `messages` is on and Blip state is readable, not only
   when there are unread chats. Shelf depends on `shelf`.
 - Screen Recording exists only while Omarchy's recorder reports an active pid.
-- Timer, Screen Recording, Calendar and Reminders are reachable pages but never
-  tab chips.
+- Timer, Screen Recording, Calendar, Reminders and System are reachable pages
+  but never tab chips. System opens from the Home battery button (only when a
+  battery reading is known), Settings → System → System Controls, or IPC
+  `open system` / activity routing; it has no top-level chip.
 - `chips()` returns visible chips only in fixed order. `reachable()` maps an
   unknown or hidden request to the first available page.
 - Aliases `now` and `home` map to the internal page id `music`, which renders
@@ -177,15 +190,28 @@ exist as reachable pages; Calendar and Reminders do not become chips.
 - `timer` -> `TimerSetupView` when idle, `TimerView` while running, paused or
   finished.
 - `screenrecording` -> `ScreenRecordingView`.
-- `utility` -> Messages, Shelf, Calendar, Reminders or Settings with the
-  utility header. Calendar receives the card's `focusEvent` and opens that
+- `utility` -> Messages, Shelf, Calendar, Reminders, System or Settings with
+  the utility header. Calendar receives the card's `focusEvent` and opens that
   event's detail; Reminders tracks whether it came from Calendar so Back
   returns to Calendar or Home. The Calendar header carries a Reminders button.
+- `system` -> `SystemPage.qml` hosted in the utility area only while the card is
+  active and the current page is `system`. `Card.qml` passes the real `island`,
+  `active`, `fullscreen`, DND state/error, and the shared HUD/drives/VPN
+  sources. System Back returns to the previous page (Settings when entered
+  there, Home from the Home battery entry, or the prior page for IPC/activity)
+  unless MirrorPage is backing out to the previous System section; Close
+  dismisses the card.
+- Activity intents route through `IslandWindow.qml`: Focus opens System
+  Controls with the confirmation pending; drive activity opens System Drives;
+  an activity with `page: "system"` opens its validated section. Home battery
+  click opens System Controls.
 
 Utility heights are measured from content and clamped to 190–420, except
 Calendar and Reminders, whose card height is fixed at 344 px (their page
-components also report `heightFor() = 344`). Home has a fixed 224 px body
-height. Neither changes while that surface remains open.
+components also report `heightFor() = 344`), and System, whose total card
+height is fixed at 420 px (`SystemPage.heightFor() = 340` plus the 72 px header
+and 8 px bottom padding). Home has a fixed 224 px body height. None changes
+while that surface remains open.
 
 ## Home contract
 
@@ -305,10 +331,150 @@ height. Neither changes while that surface remains open.
   (Monday 1 default, Sunday 0).
 - Shelf: Shelf, Keep shelf across restarts (default on), Reverse shelf order
   (default off).
-- System: Volume HUD, Charging, Privacy dots, Bluetooth.
+- System: Volume HUD, Charging, Privacy dots, Bluetooth, Drive activity, VPN
+  activity. The group also renders one `System Controls` button that opens the
+  System page; it is an entry action, not a setting key.
 - Changes save immediately to the plugin entry in shell.json. Identical values
   are not written. Each toggle and choice belongs to exactly one group.
   Numeric values clamp to typed bounds; enum values accept only listed options.
+  `hud` only takes effect when shell.json's `disabledPlugins` also lists
+  `omarchy.osd`. `driveActivity` and `vpnActivity` default true; when false,
+  global startup/background helpers stay off and page entry uses the bounded
+  single snapshot/status read described below.
+
+### System
+
+#### Entry and state
+
+System is a fixed-height extra page, never a chip. `Pages.js` marks it
+reachable and `ALWAYS`; `Island.qml` tracks `systemViewLive` and
+`systemSection` from `Card.qml` only while the card is active on page `system`.
+`state` reports `system.available`, `live`, `section`, `drivesEnabled`,
+`vpnEnabled`, `drivesActive`, `drivesWatching`, `vpnActive` and `vpnPolling`.
+The page is active only on that page; fullscreen is passed through to the page
+and to MirrorPage. Inactive hides/resets Focus confirmation and returns a
+camera section to Controls.
+
+#### Controls, DND and Focus
+
+Controls shows DND state from `DndSource` (`isDnd` read), a toggle only when the
+service has answered (`available = enabled && known`), Focus state, and shared
+volume/mute controls. Writes call `omarchy-shell notifications setDnd on|off`
+and always re-read `isDnd`; a nonzero exit exposes the helper error, keeps the
+last reported state, and reconciles again. A successful write/read-back updates
+the displayed state; no optimistic checkmark survives.
+
+Focus is one persistent activity exactly while reported DND is on
+(`dndKnown && dndOn`), derived rather than stored, so it persists while System
+or the card is closed, never duplicates or replays, and clears on the first
+read-back reporting off. Activating it opens Controls with `Turn off Focus?`
+and `Keep` / `Turn off`; only `Turn off` sends the DND write. `dndError` is
+displayed in Controls and included in `state`.
+
+#### Interactive HUD
+
+The HUD is effective only when `hud` is true and shell.json's
+`disabledPlugins` contains `omarchy.osd`. No controls are shown for the HUD
+when either gate is false; the System Controls section explains its
+unavailability instead of drawing fake controls. Volume and mute use the shared
+`HudSource` and real `wpctl`; brightness uses the real backlight/`brightnessctl`
+path only when a controllable backlight and tool exist, otherwise brightness is
+hidden while volume remains usable.
+
+The compact HUD accepts pointer drag, wheel steps, keyboard
+Left/Down/Right/Up steps, middle/double click or `M` for mute, and Escape to
+cancel a pending write. System sliders accept pointer drag, keyboard
+Left/Down/Right/Up steps and Escape to cancel (mute is its own button).
+`SystemControls.js` merges rapid drag updates to the newest target and allows
+at most one write per kind at a time; readings that arrive while a write or
+read-back is pending are ignored, then the source re-reads the actual level. A short echo window suppresses stale late events. A
+failed write drops the pending target, keeps the actual previous level, and
+shows the helper error. Successful writes refresh the HUD only after read-back;
+there is one HUD activity, not a duplicate.
+
+#### Stats
+
+`SystemStatsSource.qml` runs only while the page is live on section `stats`.
+Entry starts a fresh baseline (`--reset` on the first run), then samples at the
+configured interval (default 2 s) through `bin/island-system-stats`. Leaving
+the section stops the timer/process and clears snapshot/series; re-entry starts
+fresh. The helper's explicit availability flags gate every metric: a warming
+CPU sample is not shown as zero, malformed sources affect only their metric,
+missing battery facts are absent rather than invented, and duplicate battery
+values are not repeated. Power-profile switches render only for a real
+non-placeholder `powerprofilesctl` backend, invoke the real setter, and re-read
+afterward; placeholder backends hide switches and report the current string
+when available. Samples stay in memory only.
+
+#### Drives
+
+`Island.qml` owns one global `DrivesSource`. It waits for `shell.json` to load
+before honoring saved settings, so disabled preferences cannot launch helpers
+from defaults during startup. With `driveActivity` true the source runs
+`bin/island-disks --watch` with Island even when System is closed and emits one
+persistent drive activity while a removable device is present; its action opens
+System on Drives. Opening Drives requests one `--once` refresh without starting
+a second watcher, and leaving the page leaves the global watcher/activity alive.
+Removing the device removes the activity.
+
+With `driveActivity` false no watcher starts and no drive activity exists;
+opening Drives takes exactly one `--once` snapshot and renders it. Row actions
+(open, mount, unmount, eject) are explicit `bin/island-disks --action` calls
+for the selected device paths, with no auto-mount, formatting or `--force`.
+Actions re-read state, keep busy rows with their real error, and eject refuses
+until every mount point is unmounted. Internal non-removable disks are filtered
+out by the helper parser.
+
+#### VPN
+
+`Island.qml` owns one global `VpnSource` backed by `bin/island-vpn`. With
+`vpnActivity` true it refreshes on page entry and polls at fixed `Vpn.POLL_MS`
+(30 s), independent of page visibility; disabling stops polling immediately and
+stops background helper work. With `vpnActivity` false there is no poll timer
+and no automatic status read; the VPN section shows the disabled notice and
+one explicit Refresh performs the single read. While enabled, the global
+source keeps polling and retaining state after the section closes; when
+disabled, leaving the section releases status/action processes and clears page
+state.
+
+The helper reports only installed, configured, readable Tailscale/NordVPN
+providers, real connection state/server when present, and errors; absent or
+unconfigured providers produce no row and the helper invokes no provider CLI
+for them. Connect/Disconnect validate state,
+invoke only the provider action without `sudo`, and always re-read status;
+permission/group errors remain visible, and transitional states hide actions.
+No authentication flow, exit-node selector, account setup, or duration
+inference exists in Island.
+
+#### Camera
+
+`SystemPage.qml` owns the camera `Loader` with `source: "MirrorPage.qml"` and
+`active: live && section === "camera"`. No camera helper runs and no capture
+object exists at window load, System entry, or any other section. Entering
+Camera explicitly runs `omarchy-capture-webcam-list`; an empty list shows the
+unavailable state without constructing a camera. The loaded `MirrorPage`
+receives the real `island`, `active` and `fullscreen` bindings and its
+`closeRequested` maps to `leaveCamera`, which restores the previous section and
+guards the Card's own Back handler via `cameraBacking`.
+
+Back, switching sections, closing the card, a fullscreen transition, device
+removal, or a player error stops and releases capture and unloads/reset the
+mirror as appropriate. Fullscreen hides the window through the shell's
+step-aside, which makes the page non-live, releases the camera, and resets the
+section to Controls; it does not restart while fullscreen, and after leaving
+fullscreen the user must enter Camera explicitly. The mirror is display-only:
+no snapshot, recording or frame retention is implemented, and an unavailable
+camera never gets a placeholder preview.
+
+#### Storage, privacy and exclusions
+
+System creates no history/cache files. DND/Focus, HUD levels, drive/VPN state,
+stats series and camera frames are in memory or derived from live services.
+Island writes only its plugin settings entry for these features; shelf storage
+stays under the existing `shelfPersist` policy. Excluded by design: privilege
+escalation/`sudo`, automatic drive actions, formatting/force, VPN login/auth,
+exit-node selection and account setup, unsupported/fabricated battery or
+health metrics, and camera snapshots/recording/retention.
 
 ## Live surfaces
 
@@ -328,6 +494,26 @@ height. Neither changes while that surface remains open.
 - Hidden unless recording is active. Shows elapsed time and a Stop action.
 - Start is enabled only when `omarchy-capture-screenrecording` is present in
   the shell's tool probe. Stop runs the helper against the real recorder.
+
+### Volume and brightness HUD
+
+- Effective only with `hud` enabled and `omarchy.osd` listed in
+  `disabledPlugins`; otherwise the HUD and its controls stay unavailable.
+- Shows the existing DynamicNotch HUD activity and binds interactive controls
+  to the shared `HudSource` in the Pill and in System Controls.
+- Drag, wheel, keyboard step and mute request real writes through merged
+  single-flight updates; pending echoes are suppressed and actual levels are
+  read back. Failed writes show the previous actual level and error, brightness
+  stays hidden without a controllable backlight, and no fake control is drawn.
+
+### Camera mirror
+
+- Lives only inside `SystemPage`'s explicit Camera section; no capture at load.
+- Requires real device enumeration and device identity mapping; unavailable
+  state never constructs a camera and no placeholder frames are shown.
+- Releases on Back, section/page/card exit, fullscreen transition, device
+  removal or player error; fullscreen does not restart capture and leaving it
+  does not auto-enter Camera. Display-only, with no snapshot/record/retain.
 
 ## Activities, alerts and gestures (`Activity.js`, `Alert.js`, `Gesture.js`, `Edge.js`)
 
@@ -353,6 +539,13 @@ height. Neither changes while that surface remains open.
   consumes their keys so clearing DND never replays them; non-automatic previews
   still show. Alerts are hidden while the card is open or the screen is
   fullscreen, and an alert blocked by fullscreen is not replayed.
+- DND writes go through `omarchy-shell notifications setDnd on|off` followed by
+  an authoritative `isDnd` read-back; failures keep actual state and expose the
+  error. Focus is one persistent activity exactly while reported DND is on,
+  survives page/card close because it is derived from the DND source, and its
+  action opens System Controls with confirmation before `setDnd off`. Drive
+  activity is one persistent activity while removable storage is present and
+  `driveActivity` is enabled; its action opens System Drives.
 - Card gestures lock to one axis after 8 px. A 48 px horizontal swipe on a
   media surface fires next/previous only when the player advertises that
   capability; a 48 px downward swipe dismisses the open card. Controls,

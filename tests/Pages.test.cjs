@@ -15,7 +15,18 @@ test('page aliases and DynamicNotch-only surfaces normalize', () => {
   assert.equal(Pages.normalize('now'), 'music')
   assert.equal(Pages.normalize('timer'), 'timer')
   assert.equal(Pages.normalize('recording'), 'recording')
+  assert.equal(Pages.normalize('system'), 'system')
   assert.equal(Pages.normalize('bogus'), '')
+})
+
+test('System is reachable as an extra page without becoming a top-level chip', () => {
+  assert.equal(Pages.reachable('system', {}), 'system')
+  assert.equal(Pages.normalize('system'), 'system')
+  assert.deepEqual(Pages.PAGE_IDS, ['music', 'messages', 'shelf', 'settings'])
+  assert.equal(Pages.label('system'), 'System')
+  assert.equal(Pages.icon('system'), 'settings')
+  const chips = Pages.chips({ music: true, messages: true, shelf: true, recording: true }).chips
+  assert.equal(chips.includes('system'), false)
 })
 
 test('Timer is always reachable; Screen Recording only while active', () => {

@@ -229,9 +229,19 @@ Item {
       }
       Item {
         id: battery
+        objectName: "homeBattery"
         visible: view.batteryOk
         width: batteryPct.implicitWidth + 6 + 28
         height: view.actionH
+
+        MouseArea {
+          objectName: "homeBatteryButton"
+          anchors.fill: parent
+          enabled: view.batteryOk
+          acceptedButtons: Qt.LeftButton
+          cursorShape: Qt.PointingHandCursor
+          onClicked: view.openPage("system")
+        }
 
         Face {
           id: batteryPct

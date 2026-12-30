@@ -20,6 +20,7 @@ Item {
   readonly property bool hudWaiting: island && island.settings && island.settings.hud === true && !island.hudEffective
 
   signal contentHeightChanged()
+  signal systemRequested()
 
   function current(key) {
     return page.island && page.island.settings ? page.island.settings[key] === true : SettingsGroups.defaultFor(key)
@@ -317,6 +318,39 @@ Item {
               }
             }
 
+          }
+
+          DnButton {
+            id: systemControlsButton
+            visible: group.groupId === "system"
+            width: parent.width
+            height: visible ? 38 : 0
+            radius: 10
+            fillColor: Qt.rgba(1, 1, 1, 0.06)
+            hoverColor: Qt.rgba(1, 1, 1, 0.10)
+            pressColor: Qt.rgba(1, 1, 1, 0.15)
+            onClicked: page.systemRequested()
+
+            Face {
+              anchors.left: parent.left
+              anchors.leftMargin: 12
+              anchors.verticalCenter: parent.verticalCenter
+              text: "System Controls"
+              color: "white"
+              opacity: 0.92
+              font.pixelSize: 12
+              font.weight: Font.Medium
+            }
+            Face {
+              anchors.right: parent.right
+              anchors.rightMargin: 12
+              anchors.verticalCenter: parent.verticalCenter
+              text: "Open"
+              color: "white"
+              opacity: 0.48
+              font.pixelSize: 11
+              font.weight: Font.Medium
+            }
           }
 
           Repeater {

@@ -26,8 +26,43 @@ Item {
   property var topActivity:null
   property bool micInUse:false
   property bool cameraInUse:false
+  // Shared interactive volume/brightness HUD source (Island.hudSource).
+  property var hud: null
   readonly property var eqPalette: Palette.equalizer(pill.artColors)
   readonly property string aid: pill.topActivity ? String(pill.topActivity.id || "") : ""
+  readonly property string hudKind: pill.aid === "hud" && pill.topActivity
+    ? String(pill.topActivity.kind || "") : ""
+  readonly property bool hudTop: pill.aid === "hud"
+  readonly property bool hudVolumeUsable: pill.hudTop && pill.hud &&
+    pill.hud.effective === true && pill.hudKind === "volume" && pill.hud.volumeAvailable === true
+  readonly property bool hudBrightnessUsable: pill.hudTop && pill.hud &&
+    pill.hud.effective === true && pill.hudKind === "brightness" && pill.hud.brightnessAvailable === true
+  readonly property bool hudUsable: pill.hudVolumeUsable || pill.hudBrightnessUsable
+  readonly property string hudError: !pill.hud || !pill.hudTop ? ""
+    : (pill.hudKind === "brightness" ? String(pill.hud.brightnessError || "")
+      : (pill.hudKind === "volume" ? String(pill.hud.volumeError || "") : ""))
+  readonly property string hudActualText: pill.topActivity ? String(pill.topActivity.text || "") : ""
+  readonly property int hudBarW: 50
+  readonly property real hudBarX: pill.rightEdge - pill.rightW + Math.round((pill.rightUsable - pill.hudBarW) / 2)
+
+  function hudSetFraction(fraction) {
+    if (!pill.hudUsable || !pill.hud) return
+    var f = Math.max(0, Math.min(1, Number(fraction) || 0))
+    if (pill.hudKind === "brightness") pill.hud.requestBrightness(f)
+    else if (pill.hudKind === "volume") pill.hud.requestVolume(f)
+  }
+  function hudStep(direction) {
+    if (!pill.hudUsable || !pill.hud) return
+    if (pill.hudKind === "brightness") pill.hud.requestBrightnessBy(direction)
+    else if (pill.hudKind === "volume") pill.hud.requestVolumeBy(direction)
+  }
+  function hudToggleMute() {
+    if (pill.hudVolumeUsable && pill.hud) pill.hud.toggleMute()
+  }
+  function hudCancel() {
+    if (pill.hud && pill.hudUsable && typeof pill.hud.cancelRequest === "function")
+      pill.hud.cancelRequest(pill.hudKind)
+  }
   readonly property bool mediaTop: pill.aid === "media"
   readonly property bool idleTop: pill.aid === ""
   readonly property string clockText: Clock.time(pill.now)
@@ -111,25 +146,96 @@ Item {
 
   // ---- HUD ----
   NotchIcon {
-    visible: pill.aid === "hud"
+    visible: pill.aid === "hud" && pill.hudError === ""
     x: pill.hasCutout ? Math.max(0, (pill.leftW - width) / 2) : 16
     anchors.verticalCenter: parent.verticalCenter
     width: 18; height: 18
     name: pill.topActivity && pill.topActivity.kind === "brightness" ? "brightness" : "volume"
     color: "white"
   }
-  Rectangle {
-    visible: pill.aid === "hud"
-    x: pill.rightEdge - pill.rightW + Math.round((pill.rightUsable - width) / 2)
+  Face {
+    objectName: "hudErrorText"
+    visible: pill.aid === "hud" && pill.hudError !== ""
+    x: pill.hasCutout ? 8 : 16
+    width: Math.max(0, pill.leftW - (pill.hasCutout ? 14 : 24))
     anchors.verticalCenter: parent.verticalCenter
-    width: 50; height: 6; radius: 3
-    color: Qt.rgba(1, 1, 1, 0.16)
-    readonly property real level: pill.topActivity ? Math.max(0, Math.min(1, Number(pill.topActivity.level) || 0)) : 0
+    text: (pill.hudActualText !== "" ? pill.hudActualText + " \u00b7 " : "") + pill.hudError
+    color: "#ff8080"
+    font.pixelSize: 9
+    font.weight: Font.Medium
+    elide: Text.ElideRight
+  }
+  Item {
+    id: hudBarArea
+    objectName: "hudBarArea"
+    visible: pill.aid === "hud"
+    x: pill.hudBarX - 8
+    width: pill.hudBarW + 16
+    height: 28
+    anchors.verticalCenter: parent.verticalCenter
+
     Rectangle {
-      width: parent.width * parent.level
-      height: parent.height
-      radius: parent.radius
-      color: Qt.hsla(0.33 * (1 - parent.level), 0.86, 0.68, 1)
+      x: 8
+      anchors.verticalCenter: parent.verticalCenter
+      width: pill.hudBarW; height: 6; radius: 3
+      color: Qt.rgba(1, 1, 1, 0.16)
+      readonly property real level: pill.topActivity ? Math.max(0, Math.min(1, Number(pill.topActivity.level) || 0)) : 0
+      Rectangle {
+        width: parent.width * parent.level
+        height: parent.height
+        radius: parent.radius
+        color: Qt.hsla(0.33 * (1 - parent.level), 0.86, 0.68, 1)
+      }
+    }
+
+    MouseArea {
+      id: hudDragArea
+      objectName: "hudDragArea"
+      anchors.fill: parent
+      enabled: pill.hudUsable
+      acceptedButtons: Qt.LeftButton | Qt.MiddleButton
+      preventStealing: true
+      hoverEnabled: enabled
+      focus: pill.hudUsable
+      cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+
+      function requestAt(px) {
+        pill.hudSetFraction((Number(px) - 8) / pill.hudBarW)
+      }
+      onPressed: function(mouse) {
+        if (!pill.hudUsable) return
+        forceActiveFocus()
+        if (mouse.button === Qt.MiddleButton) {
+          pill.hudToggleMute()
+          mouse.accepted = true
+          return
+        }
+        requestAt(mouse.x)
+      }
+      onPositionChanged: function(mouse) {
+        if (!pill.hudUsable || !pressed || mouse.buttons !== Qt.LeftButton) return
+        requestAt(mouse.x)
+      }
+      onDoubleClicked: function(mouse) {
+        if (pill.hudVolumeUsable) pill.hudToggleMute()
+      }
+      onWheel: function(wheel) {
+        if (!pill.hudUsable) return
+        pill.hudStep(wheel.angleDelta.y > 0 ? 1 : -1)
+        wheel.accepted = true
+      }
+      Keys.onPressed: function(event) {
+        if (!pill.hudUsable) return
+        if (event.key === Qt.Key_Left || event.key === Qt.Key_Down) {
+          pill.hudStep(-1); event.accepted = true
+        } else if (event.key === Qt.Key_Right || event.key === Qt.Key_Up) {
+          pill.hudStep(1); event.accepted = true
+        } else if (event.key === Qt.Key_M && pill.hudVolumeUsable) {
+          pill.hudToggleMute(); event.accepted = true
+        } else if (event.key === Qt.Key_Escape) {
+          pill.hudCancel(); event.accepted = true
+        }
+      }
     }
   }
 

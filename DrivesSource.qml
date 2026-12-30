@@ -4,12 +4,13 @@ import Quickshell.Io
 import "Drives.js" as Drives
 import "SystemControls.js" as Controls
 
-// Removable-drive page source. The block-event watcher runs only while the
-// page is active AND drive activity is enabled; with activity off, an active
-// page gets a single --once snapshot and no watcher. Leaving the page stops
-// every process. Mount/unmount/eject are explicit row actions executed through
-// bin/island-disks and followed by an authoritative read-only re-read. No
-// action is ever automatic and no --force is used.
+// Removable-drive page source. The parent supplies `active`: Island keeps an
+// enabled global watcher running with the shell even when System is closed;
+// with activity off, an active page gets a single --once snapshot and no
+// watcher. Leaving the surface stops action processes. Mount/unmount/eject are
+// explicit row actions executed through bin/island-disks and followed by an
+// authoritative read-only re-read. No action is ever automatic and no --force
+// is used.
 Scope {
   id: src
 

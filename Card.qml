@@ -22,6 +22,9 @@ Item {
   property var chips: ["music", "settings"]
   property var island: null
   property var focusEvent: null
+  // Set by the hosting window: true only while the card is actually open.
+  property bool cardActive: false
+  property bool fullscreen: false
   property color tint: Commons.Color.accent
   property int band: 32
   property int cameraWidth: 186
@@ -68,9 +71,19 @@ Item {
   onPageChanged: {
     if (card.page === "reminders" && card.previousPage !== "reminders")
       card.remindersReturnPage = card.previousPage === "calendar" ? "calendar" : "music"
+    if (card.page === "system" && card.previousPage !== "system") {
+      var ret = Pages.normalize(card.previousPage)
+      if (ret !== "" && ret !== "system") card.systemReturnPage = ret
+      if (systemPage) {
+        systemPage.cancelFocusConfirm()
+        systemPage.openSection("controls")
+      }
+    }
     card.previousPage = card.page
     if (card.page === "reminders") card.refreshReminders()
+    card.syncSystemView()
   }
+  onCardActiveChanged: card.syncSystemView()
   function remindersEnabled() {
     return !card.island || !card.island.settings || card.island.settings.reminders !== false
   }
@@ -120,6 +133,7 @@ Item {
   // as well as Card.open().
   property string previousPage: "music"
   property string remindersReturnPage: "music"
+  property string systemReturnPage: "music"
   readonly property string currentKey: card.surface + ":" + card.page
   function fadeFor(key) { return Commons.Style.duration(card.currentKey === key ? 150 : 80) }
   function delayFor(key) { return Commons.Style.duration(card.currentKey === key ? 70 : 0) }
@@ -131,6 +145,7 @@ Item {
       case "settings": return settingsPage
       case "calendar": return calendarPage
       case "reminders": return remindersPage
+      case "system": return systemPage
       default: return null
     }
   }
@@ -138,6 +153,24 @@ Item {
   function remindersCreate(minutes, message) { return remindersPage.create(minutes, message) }
   function remindersClearAll() { return remindersPage.clearAll() }
   function remindersOverlay() { return remindersPage.openOverlay() }
+  function openSystemSection(id) {
+    return systemPage ? systemPage.openSection(id || "controls") : false
+  }
+  function requestFocusConfirm() {
+    if (!systemPage) return false
+    systemPage.openSection("controls")
+    return systemPage.requestFocusConfirm()
+  }
+  function syncSystemView() {
+    if (!card.island || typeof card.island.setSystemView !== "function") return
+    card.island.setSystemView(card.cardActive === true && card.page === "system",
+                              systemPage ? systemPage.section : "controls")
+  }
+  Component.onCompleted: card.syncSystemView()
+  Connections {
+    target: systemPage
+    function onSectionChanged() { card.syncSystemView() }
+  }
 
   // Utility pages still report their natural list height to the window.
   function countFor(id) {
@@ -411,6 +444,7 @@ Item {
       }
       island: card.island
       onContentHeightChanged: card.contentHeightChanged()
+      onSystemRequested: card.open("system")
     }
     CalendarPage {
       id: calendarPage
@@ -446,6 +480,35 @@ Item {
         if (card.island && typeof card.island.setReminderCount === "function") card.island.setReminderCount(remindersPage.count)
       }
       onCountChanged: if (card.island && typeof card.island.setReminderCount === "function") card.island.setReminderCount(remindersPage.count)
+    }
+    SystemPage {
+      id: systemPage
+      anchors.fill: parent
+      opacity: card.currentKey === "utility:system" ? 1 : 0
+      visible: opacity > 0.01
+      Behavior on opacity {
+        SequentialAnimation {
+          PauseAnimation { duration: card.delayFor("utility:system") }
+          NumberAnimation { duration: card.fadeFor("utility:system"); easing.type: Easing.OutCubic }
+        }
+      }
+      island: card.island
+      active: card.cardActive === true && card.page === "system"
+      fullscreen: card.fullscreen === true
+      dndActive: card.island ? card.island.dndOn === true : false
+      dndAvailable: card.island ? card.island.dndAvailable === true : false
+      dndError: card.island ? String(card.island.dndError || "") : ""
+      sharedHud: card.island ? card.island.hudSource : null
+      sharedDrives: card.island ? card.island.drivesSource : null
+      sharedVpn: card.island ? card.island.vpnSource : null
+      onDndToggleRequested: {
+        if (card.island && typeof card.island.toggleDnd === "function") card.island.toggleDnd()
+      }
+      onBackRequested: {
+        if (systemPage.cameraBacking) return
+        card.open(card.systemReturnPage || "music")
+      }
+      onCloseRequested: card.dismissRequested()
     }
   }
 }

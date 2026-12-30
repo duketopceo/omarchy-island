@@ -4,10 +4,13 @@ import Quickshell.Io
 import "Vpn.js" as Vpn
 import "SystemControls.js" as Controls
 
-// VPN page source. Status polling runs at the fixed low Vpn.POLL_MS rate only
-// while the page is active AND VPN activity is enabled; otherwise the user can
-// trigger a single manual refresh. Connect/Disconnect call bin/island-vpn and
-// always re-read status afterward. No auth, exit-node, or account operations.
+// VPN page source. Background status polling runs at the fixed low Vpn.POLL_MS
+// rate only while VPN activity is enabled, independent of the page. While
+// enabled, page entry refreshes once; when VPN activity is disabled there is no
+// automatic read or poll timer, the page requires an explicit Refresh, and
+// leaving the page releases all state. Connect/Disconnect call
+// bin/island-vpn and always re-read status afterward. No auth, exit-node, or
+// account operations.
 Scope {
   id: src
 
@@ -172,6 +175,8 @@ Scope {
 
   onActiveChanged: {
     if (src.active) {
+      // Page entry refreshes once only while the activity setting is enabled.
+      // With VPN activity disabled, SystemPage requires an explicit Refresh.
       if (src.enabled) src.refresh()
     } else {
       src.stopAll()

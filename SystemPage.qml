@@ -7,8 +7,9 @@ import "SystemControls.js" as Controls
 
 // Self-contained System page. Five sections (controls, stats, drives, VPN,
 // camera) live on one page; the parent supplies the real Island context,
-// injected DND state, and active/fullscreen wiring. Every source runs only
-// while its section is live, and no section fabricates controls or values.
+// injected DND state, and active/fullscreen wiring. Shared HUD/drives/VPN
+// sources are owned by Island and gated by settings; local section sources run
+// only while their section is live. No section fabricates controls or values.
 Item {
   id: root
 
@@ -17,19 +18,34 @@ Item {
   property bool fullscreen: false
   property bool dndActive: false
   property bool dndAvailable: false
+  property string dndError: ""
   property int statsInterval: 2000
   property string section: "controls"
   property string previousSection: "controls"
+  // Focus activity confirmation: clicking Focus opens Controls with this set;
+  // DND is never turned off until the user confirms.
+  property bool focusConfirm: false
+  // True while MirrorPage's Back is returning to the previous System section,
+  // so the hosting card does not also leave the System page.
+  property bool cameraBacking: false
+  // Shared sources owned by Island (global drives watcher / VPN poller / HUD).
+  property var sharedHud: null
+  property var sharedDrives: null
+  property var sharedVpn: null
 
   signal dndToggleRequested()
   signal backRequested()
   signal closeRequested()
 
+  readonly property bool hasSharedHud: root.sharedHud !== null && root.sharedHud !== undefined
+  readonly property bool hasSharedDrives: root.sharedDrives !== null && root.sharedDrives !== undefined
+  readonly property bool hasSharedVpn: root.sharedVpn !== null && root.sharedVpn !== undefined
   // Public handles to the real section sources (state and explicit actions).
-  property alias hud: hudSource
-  property alias stats: statsSource
-  property alias drives: drivesSource
-  property alias vpn: vpnSource
+  readonly property var hud: root.hasSharedHud ? root.sharedHud : hudSource
+  readonly property alias stats: statsSource
+  readonly property var drives: root.hasSharedDrives ? root.sharedDrives : drivesSource
+  readonly property var vpn: root.hasSharedVpn ? root.sharedVpn : vpnSource
+  readonly property bool focusConfirmActive: root.focusConfirm && root.dndActive && root.dndAvailable
 
   implicitWidth: 304
   implicitHeight: 340
@@ -78,6 +94,21 @@ Item {
     return id === "controls" || id === "stats" || id === "drives" || id === "vpn" || id === "camera"
   }
 
+  // Refresh a shared enabled source when its section is entered. Disabled
+  // drives use a single --once snapshot driven by the global source's active
+  // state; disabled VPN performs no automatic read and needs explicit Refresh.
+  function syncSharedSection(id) {
+    // Entry refresh happens once the page is actually live (onLiveChanged);
+    // pre-live section selection must not issue duplicate helper commands.
+    if (!root.live) return
+    if (id === "drives" && root.driveEnabled && root.hasSharedDrives) {
+      if (typeof root.drives.refresh === "function") root.drives.refresh()
+    }
+    if (id === "vpn" && root.vpnEnabled && root.hasSharedVpn) {
+      if (typeof root.vpn.refresh === "function") root.vpn.refresh()
+    }
+  }
+
   function openSection(id) {
     if (!root.isValidSection(id)) return false
     if (id === root.section) return true
@@ -88,6 +119,7 @@ Item {
     }
     if (root.section === "camera") root.previousSection = "controls"
     root.section = id
+    root.syncSharedSection(id)
     return true
   }
 
@@ -97,12 +129,31 @@ Item {
     return true
   }
 
+  function requestFocusConfirm() {
+    root.openSection("controls")
+    root.focusConfirm = root.dndActive && root.dndAvailable
+    return root.focusConfirm
+  }
+
+  function confirmFocusDisable() {
+    if (!root.focusConfirmActive) return false
+    root.focusConfirm = false
+    return root.toggleDnd()
+  }
+
+  function cancelFocusConfirm() {
+    root.focusConfirm = false
+  }
+
   function leaveCamera() {
     var back = root.previousSection
     if (!root.isValidSection(back) || back === "camera") back = "controls"
     root.previousSection = "controls"
     root.section = back
+    root.syncSharedSection(back)
+    root.cameraBacking = true
     root.backRequested()
+    root.cameraBacking = false
   }
 
   function requestBack() {
@@ -244,7 +295,7 @@ Item {
 
   HudSource {
     id: hudSource
-    effective: root.live && root.section === "controls" && root.hudCapable
+    effective: !root.hasSharedHud && root.live && root.section === "controls" && root.hudCapable
     backlight: root.backlightName
     volumeWritable: root.volumeToolOk
     brightnessWritable: root.brightnessToolOk && root.backlightName !== ""
@@ -259,21 +310,27 @@ Item {
   DrivesSource {
     id: drivesSource
     enabled: root.driveEnabled
-    active: root.live && root.section === "drives"
+    active: !root.hasSharedDrives && root.live && root.section === "drives"
   }
 
   VpnSource {
     id: vpnSource
     enabled: root.vpnEnabled
-    active: root.live && root.section === "vpn"
+    active: !root.hasSharedVpn && root.live && root.section === "vpn"
   }
 
   onLiveChanged: {
-    if (!root.live && root.section === "camera") {
-      root.section = "controls"
-      root.previousSection = "controls"
+    if (!root.live) {
+      root.focusConfirm = false
+      if (root.section === "camera") {
+        root.section = "controls"
+        root.previousSection = "controls"
+      }
+    } else {
+      root.syncSharedSection(root.section)
     }
   }
+  onDndActiveChanged: if (!root.dndActive) root.focusConfirm = false
 
   // ---- Layout ----
 
@@ -359,7 +416,7 @@ Item {
 
               Column {
                 anchors.verticalCenter: parent.verticalCenter
-                width: parent.width - dndButton.width - 12
+                width: parent.width - (root.focusConfirmActive ? focusConfirmRow.width : dndButton.width) - 12
                 spacing: 2
 
                 Face {
@@ -373,17 +430,27 @@ Item {
                   width: parent.width
                   elide: Text.ElideRight
                   text: !root.dndAvailable ? "Unavailable on this desktop"
-                    : (root.dndActive ? "Focus is on" : "Focus is off")
+                    : (root.focusConfirmActive ? "Turn off Focus?"
+                      : (root.dndActive ? "Focus is on" : "Focus is off"))
                   color: "white"
                   opacity: 0.56
                   font.pixelSize: 11
+                  font.weight: Font.Medium
+                }
+                Face {
+                  visible: root.dndError !== ""
+                  width: parent.width
+                  elide: Text.ElideRight
+                  text: root.dndError
+                  color: root.errorColor
+                  font.pixelSize: 10
                   font.weight: Font.Medium
                 }
               }
 
               DnButton {
                 id: dndButton
-                visible: root.dndAvailable
+                visible: root.dndAvailable && !root.focusConfirmActive
                 enabled: root.dndAvailable
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
@@ -402,6 +469,54 @@ Item {
                   opacity: 0.92
                   font.pixelSize: 12
                   font.weight: Font.DemiBold
+                }
+              }
+
+              Row {
+                id: focusConfirmRow
+                visible: root.focusConfirmActive
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: 6
+
+                DnButton {
+                  id: focusKeepButton
+                  width: 48
+                  height: 24
+                  radius: 12
+                  fillColor: Qt.rgba(1, 1, 1, 0.08)
+                  hoverColor: root.hoverFill
+                  pressColor: root.pressFill
+                  onClicked: root.cancelFocusConfirm()
+
+                  Face {
+                    anchors.centerIn: parent
+                    text: "Keep"
+                    color: "white"
+                    opacity: 0.88
+                    font.pixelSize: 10
+                    font.weight: Font.DemiBold
+                  }
+                }
+
+                DnButton {
+                  id: focusOffButton
+                  width: 60
+                  height: 24
+                  radius: 12
+                  fillColor: root.strongFill
+                  hoverColor: root.hoverFill
+                  pressColor: root.pressFill
+                  onClicked: root.confirmFocusDisable()
+
+                  Face {
+                    anchors.centerIn: parent
+                    text: "Turn off"
+                    color: "white"
+                    opacity: 0.92
+                    font.pixelSize: 10
+                    font.weight: Font.DemiBold
+                  }
                 }
               }
 
@@ -452,7 +567,7 @@ Item {
 
               // ---- Volume ----
               Item {
-                visible: root.hudCapable && hudSource.volumeAvailable
+                visible: root.hudCapable && root.hud.volumeAvailable
                 width: parent.width
                 height: 24
 
@@ -472,15 +587,15 @@ Item {
                   width: 58
                   height: 24
                   radius: 12
-                  enabled: hudSource.volumeAvailable
+                  enabled: root.hud.volumeAvailable
                   fillColor: Qt.rgba(1, 1, 1, 0.08)
                   hoverColor: root.hoverFill
                   pressColor: root.pressFill
-                  onClicked: hudSource.toggleMute()
+                  onClicked: root.hud.toggleMute()
 
                   Face {
                     anchors.centerIn: parent
-                    text: hudSource.volumeMuted ? "Unmute" : "Mute"
+                    text: root.hud.volumeMuted ? "Unmute" : "Mute"
                     color: "white"
                     opacity: 0.9
                     font.pixelSize: 10
@@ -491,16 +606,16 @@ Item {
                   anchors.right: muteButton.left
                   anchors.rightMargin: 8
                   anchors.verticalCenter: parent.verticalCenter
-                  text: hudSource.volumeMuted ? "Muted" : Math.round(hudSource.volumePct) + "%"
+                  text: root.hud.volumeMuted ? "Muted" : Math.round(root.hud.volumePct) + "%"
                   color: "white"
-                  opacity: hudSource.volumeMuted ? 0.55 : 0.88
+                  opacity: root.hud.volumeMuted ? 0.55 : 0.88
                   font.pixelSize: 12
                   font.weight: Font.DemiBold
                 }
               }
 
               Row {
-                visible: root.hudCapable && hudSource.volumeAvailable
+                visible: root.hudCapable && root.hud.volumeAvailable
                 id: volumeRow
                 width: parent.width
                 height: 24
@@ -511,11 +626,11 @@ Item {
                   width: 24
                   height: 24
                   radius: 12
-                  enabled: hudSource.volumeAvailable
+                  enabled: root.hud.volumeAvailable
                   fillColor: Qt.rgba(1, 1, 1, 0.08)
                   hoverColor: root.hoverFill
                   pressColor: root.pressFill
-                  onClicked: hudSource.requestVolumeBy(-1)
+                  onClicked: root.hud.requestVolumeBy(-1)
 
                   Face {
                     anchors.centerIn: parent
@@ -530,13 +645,13 @@ Item {
                 LevelSlider {
                   width: Math.max(40, volumeRow.width - 24 - 24 - 12)
                   height: 24
-                  value: hudSource.volumePct / 100
+                  value: root.hud.volumePct / 100
                   fillColor: root.cpuColor
-                  enabled: hudSource.volumeAvailable
-                  onMoved: function(value) { hudSource.requestVolume(value) }
-                  onFinished: function(value) { hudSource.requestVolume(value) }
-                  onStepped: function(direction) { hudSource.requestVolumeBy(direction) }
-                  onCanceled: hudSource.cancelRequest("volume")
+                  enabled: root.hud.volumeAvailable
+                  onMoved: function(value) { root.hud.requestVolume(value) }
+                  onFinished: function(value) { root.hud.requestVolume(value) }
+                  onStepped: function(direction) { root.hud.requestVolumeBy(direction) }
+                  onCanceled: root.hud.cancelRequest("volume")
                 }
 
                 DnButton {
@@ -544,11 +659,11 @@ Item {
                   width: 24
                   height: 24
                   radius: 12
-                  enabled: hudSource.volumeAvailable
+                  enabled: root.hud.volumeAvailable
                   fillColor: Qt.rgba(1, 1, 1, 0.08)
                   hoverColor: root.hoverFill
                   pressColor: root.pressFill
-                  onClicked: hudSource.requestVolumeBy(1)
+                  onClicked: root.hud.requestVolumeBy(1)
 
                   Face {
                     anchors.centerIn: parent
@@ -562,7 +677,7 @@ Item {
               }
 
               Face {
-                visible: root.hudCapable && !hudSource.volumeAvailable
+                visible: root.hudCapable && !root.hud.volumeAvailable
                 width: parent.width
                 wrapMode: Text.WordWrap
                 text: !root.volumeToolOk ? "Volume control is unavailable on this system."
@@ -574,10 +689,10 @@ Item {
               }
 
               Face {
-                visible: root.hudCapable && hudSource.volumeError !== ""
+                visible: root.hudCapable && root.hud.volumeError !== ""
                 width: parent.width
                 wrapMode: Text.WordWrap
-                text: hudSource.volumeError
+                text: root.hud.volumeError
                 color: root.errorColor
                 font.pixelSize: 11
                 font.weight: Font.Medium
@@ -585,7 +700,7 @@ Item {
 
               // ---- Brightness (hidden whenever unavailable) ----
               Item {
-                visible: root.hudCapable && hudSource.brightnessAvailable
+                visible: root.hudCapable && root.hud.brightnessAvailable
                 width: parent.width
                 height: 24
 
@@ -601,7 +716,7 @@ Item {
                 Face {
                   anchors.right: parent.right
                   anchors.verticalCenter: parent.verticalCenter
-                  text: Math.round(hudSource.brightnessPct) + "%"
+                  text: Math.round(root.hud.brightnessPct) + "%"
                   color: "white"
                   opacity: 0.88
                   font.pixelSize: 12
@@ -610,7 +725,7 @@ Item {
               }
 
               Row {
-                visible: root.hudCapable && hudSource.brightnessAvailable
+                visible: root.hudCapable && root.hud.brightnessAvailable
                 id: brightnessRow
                 width: parent.width
                 height: 24
@@ -621,11 +736,11 @@ Item {
                   width: 24
                   height: 24
                   radius: 12
-                  enabled: hudSource.brightnessAvailable
+                  enabled: root.hud.brightnessAvailable
                   fillColor: Qt.rgba(1, 1, 1, 0.08)
                   hoverColor: root.hoverFill
                   pressColor: root.pressFill
-                  onClicked: hudSource.requestBrightnessBy(-1)
+                  onClicked: root.hud.requestBrightnessBy(-1)
 
                   Face {
                     anchors.centerIn: parent
@@ -640,13 +755,13 @@ Item {
                 LevelSlider {
                   width: Math.max(40, brightnessRow.width - 24 - 24 - 12)
                   height: 24
-                  value: hudSource.brightnessPct / 100
+                  value: root.hud.brightnessPct / 100
                   fillColor: root.memoryColor
-                  enabled: hudSource.brightnessAvailable
-                  onMoved: function(value) { hudSource.requestBrightness(value) }
-                  onFinished: function(value) { hudSource.requestBrightness(value) }
-                  onStepped: function(direction) { hudSource.requestBrightnessBy(direction) }
-                  onCanceled: hudSource.cancelRequest("brightness")
+                  enabled: root.hud.brightnessAvailable
+                  onMoved: function(value) { root.hud.requestBrightness(value) }
+                  onFinished: function(value) { root.hud.requestBrightness(value) }
+                  onStepped: function(direction) { root.hud.requestBrightnessBy(direction) }
+                  onCanceled: root.hud.cancelRequest("brightness")
                 }
 
                 DnButton {
@@ -654,11 +769,11 @@ Item {
                   width: 24
                   height: 24
                   radius: 12
-                  enabled: hudSource.brightnessAvailable
+                  enabled: root.hud.brightnessAvailable
                   fillColor: Qt.rgba(1, 1, 1, 0.08)
                   hoverColor: root.hoverFill
                   pressColor: root.pressFill
-                  onClicked: hudSource.requestBrightnessBy(1)
+                  onClicked: root.hud.requestBrightnessBy(1)
 
                   Face {
                     anchors.centerIn: parent
@@ -672,10 +787,10 @@ Item {
               }
 
               Face {
-                visible: root.hudCapable && hudSource.brightnessError !== ""
+                visible: root.hudCapable && root.hud.brightnessError !== ""
                 width: parent.width
                 wrapMode: Text.WordWrap
-                text: hudSource.brightnessError
+                text: root.hud.brightnessError
                 color: root.errorColor
                 font.pixelSize: 11
                 font.weight: Font.Medium
@@ -1105,11 +1220,11 @@ Item {
               width: 64
               height: 24
               radius: 12
-              enabled: drivesSource.active && drivesSource.busyPath === ""
+              enabled: root.drives.active && root.drives.busyPath === ""
               fillColor: Qt.rgba(1, 1, 1, 0.08)
               hoverColor: root.hoverFill
               pressColor: root.pressFill
-              onClicked: drivesSource.refresh()
+              onClicked: root.drives.refresh()
 
               Face {
                 anchors.centerIn: parent
@@ -1134,30 +1249,30 @@ Item {
           }
 
           Face {
-            visible: drivesSource.error !== ""
+            visible: root.drives.error !== ""
             width: parent.width
             wrapMode: Text.WordWrap
-            text: drivesSource.error
+            text: root.drives.error
             color: root.errorColor
             font.pixelSize: 11
             font.weight: Font.Medium
           }
 
           Face {
-            visible: drivesSource.actionError !== ""
+            visible: root.drives.actionError !== ""
             width: parent.width
             wrapMode: Text.WordWrap
-            text: drivesSource.actionError
+            text: root.drives.actionError
             color: root.errorColor
             font.pixelSize: 11
             font.weight: Font.Medium
           }
 
           Face {
-            visible: drivesSource.actionError !== "" && drivesSource.actionPath !== ""
+            visible: root.drives.actionError !== "" && root.drives.actionPath !== ""
             width: parent.width
             elide: Text.ElideRight
-            text: drivesSource.actionPath
+            text: root.drives.actionPath
             color: "white"
             opacity: 0.36
             font.pixelSize: 10
@@ -1165,7 +1280,7 @@ Item {
           }
 
           Face {
-            visible: !drivesSource.loaded && drivesSource.error === "" && drivesSource.devices.length === 0
+            visible: !root.drives.loaded && root.drives.error === "" && root.drives.devices.length === 0
             width: parent.width
             text: "Reading drives..."
             color: "white"
@@ -1175,7 +1290,7 @@ Item {
           }
 
           Face {
-            visible: drivesSource.loaded && drivesSource.devices.length === 0 && drivesSource.error === ""
+            visible: root.drives.loaded && root.drives.devices.length === 0 && root.drives.error === ""
             width: parent.width
             text: "No removable drives"
             color: "white"
@@ -1185,11 +1300,11 @@ Item {
           }
 
           Repeater {
-            model: drivesSource.devices.length
+            model: root.drives.devices.length
 
             Rectangle {
               id: driveCard
-              property var drive: drivesSource.devices[index]
+              property var drive: root.drives.devices[index]
               width: drivesSection.width
               height: driveBody.implicitHeight + 20
               radius: 12
@@ -1241,9 +1356,9 @@ Item {
                 }
 
                 Face {
-                  visible: drivesSource.busyPath === driveCard.drive.path
+                  visible: root.drives.busyPath === driveCard.drive.path
                   width: parent.width
-                  text: root.busyLabel(drivesSource.busyAction)
+                  text: root.busyLabel(root.drives.busyAction)
                   color: "white"
                   opacity: 0.62
                   font.pixelSize: 10
@@ -1251,7 +1366,7 @@ Item {
                 }
 
                 Row {
-                  visible: drivesSource.busyPath !== driveCard.drive.path
+                  visible: root.drives.busyPath !== driveCard.drive.path
                   width: parent.width
                   height: 24
                   spacing: 4
@@ -1261,7 +1376,7 @@ Item {
                     width: 48
                     height: 24
                     radius: 12
-                    enabled: drivesSource.busyPath === ""
+                    enabled: root.drives.busyPath === ""
                     fillColor: Qt.rgba(1, 1, 1, 0.08)
                     hoverColor: root.hoverFill
                     pressColor: root.pressFill
@@ -1282,11 +1397,11 @@ Item {
                     width: 58
                     height: 24
                     radius: 12
-                    enabled: drivesSource.busyPath === ""
+                    enabled: root.drives.busyPath === ""
                     fillColor: Qt.rgba(1, 1, 1, 0.08)
                     hoverColor: root.hoverFill
                     pressColor: root.pressFill
-                    onClicked: drivesSource.mountDrive(driveCard.drive)
+                    onClicked: root.drives.mountDrive(driveCard.drive)
 
                     Face {
                       anchors.centerIn: parent
@@ -1303,11 +1418,11 @@ Item {
                     width: 68
                     height: 24
                     radius: 12
-                    enabled: drivesSource.busyPath === ""
+                    enabled: root.drives.busyPath === ""
                     fillColor: Qt.rgba(1, 1, 1, 0.08)
                     hoverColor: root.hoverFill
                     pressColor: root.pressFill
-                    onClicked: drivesSource.unmountDrive(driveCard.drive)
+                    onClicked: root.drives.unmountDrive(driveCard.drive)
 
                     Face {
                       anchors.centerIn: parent
@@ -1324,11 +1439,11 @@ Item {
                     width: 52
                     height: 24
                     radius: 12
-                    enabled: drivesSource.busyPath === ""
+                    enabled: root.drives.busyPath === ""
                     fillColor: Qt.rgba(1, 1, 1, 0.08)
                     hoverColor: root.hoverFill
                     pressColor: root.pressFill
-                    onClicked: drivesSource.ejectDrive(driveCard.drive)
+                    onClicked: root.drives.ejectDrive(driveCard.drive)
 
                     Face {
                       anchors.centerIn: parent
@@ -1372,11 +1487,11 @@ Item {
               width: 64
               height: 24
               radius: 12
-              enabled: vpnSource.active && vpnSource.busyProvider === ""
+              enabled: root.vpn.active && root.vpn.busyProvider === ""
               fillColor: Qt.rgba(1, 1, 1, 0.08)
               hoverColor: root.hoverFill
               pressColor: root.pressFill
-              onClicked: vpnSource.refresh()
+              onClicked: root.vpn.refresh()
 
               Face {
                 anchors.centerIn: parent
@@ -1401,7 +1516,7 @@ Item {
           }
 
           Face {
-            visible: !vpnSource.loaded && !vpnSource.hasErrors && vpnSource.providers.length === 0 && vpnSource.actionError === ""
+            visible: !root.vpn.loaded && !root.vpn.hasErrors && root.vpn.providers.length === 0 && root.vpn.actionError === ""
             width: parent.width
             text: "Reading VPN status..."
             color: "white"
@@ -1411,7 +1526,7 @@ Item {
           }
 
           Face {
-            visible: vpnSource.loaded && vpnSource.providers.length === 0 && !vpnSource.hasErrors && vpnSource.actionError === ""
+            visible: root.vpn.loaded && root.vpn.providers.length === 0 && !root.vpn.hasErrors && root.vpn.actionError === ""
             width: parent.width
             wrapMode: Text.WordWrap
             text: "No configured VPN providers"
@@ -1422,7 +1537,7 @@ Item {
           }
 
           Repeater {
-            model: vpnSource.errors
+            model: root.vpn.errors
 
             Rectangle {
               width: vpnSection.width
@@ -1445,17 +1560,17 @@ Item {
           }
 
           Face {
-            visible: vpnSource.actionError !== ""
+            visible: root.vpn.actionError !== ""
             width: parent.width
             wrapMode: Text.WordWrap
-            text: vpnSource.actionError
+            text: root.vpn.actionError
             color: root.errorColor
             font.pixelSize: 11
             font.weight: Font.Medium
           }
 
           Repeater {
-            model: vpnSource.providers
+            model: root.vpn.providers
 
             Rectangle {
               id: vpnCard
@@ -1511,9 +1626,9 @@ Item {
                     height: 24
 
                     Face {
-                      visible: vpnSource.busyProvider === vpnCard.provider.id
+                      visible: root.vpn.busyProvider === vpnCard.provider.id
                       anchors.centerIn: parent
-                      text: (vpnSource.busyAction === "disconnect" ? "Disconnecting..." : "Connecting...")
+                      text: (root.vpn.busyAction === "disconnect" ? "Disconnecting..." : "Connecting...")
                       color: "white"
                       opacity: 0.58
                       font.pixelSize: 10
@@ -1521,13 +1636,13 @@ Item {
                     }
 
                     DnButton {
-                      visible: vpnSource.busyProvider !== vpnCard.provider.id && Vpn.canConnect(vpnCard.provider)
+                      visible: root.vpn.busyProvider !== vpnCard.provider.id && Vpn.canConnect(vpnCard.provider)
                       anchors.fill: parent
-                      enabled: vpnSource.busyProvider === ""
+                      enabled: root.vpn.busyProvider === ""
                       fillColor: Qt.rgba(1, 1, 1, 0.10)
                       hoverColor: root.hoverFill
                       pressColor: root.pressFill
-                      onClicked: vpnSource.connect(vpnCard.provider.id)
+                      onClicked: root.vpn.connect(vpnCard.provider.id)
 
                       Face {
                         anchors.centerIn: parent
@@ -1540,13 +1655,13 @@ Item {
                     }
 
                     DnButton {
-                      visible: vpnSource.busyProvider !== vpnCard.provider.id && Vpn.canDisconnect(vpnCard.provider)
+                      visible: root.vpn.busyProvider !== vpnCard.provider.id && Vpn.canDisconnect(vpnCard.provider)
                       anchors.fill: parent
-                      enabled: vpnSource.busyProvider === ""
+                      enabled: root.vpn.busyProvider === ""
                       fillColor: Qt.rgba(1, 1, 1, 0.14)
                       hoverColor: root.hoverFill
                       pressColor: root.pressFill
-                      onClicked: vpnSource.disconnect(vpnCard.provider.id)
+                      onClicked: root.vpn.disconnect(vpnCard.provider.id)
 
                       Face {
                         anchors.centerIn: parent

@@ -130,7 +130,7 @@ PanelWindow {
   Connections {
     target: card
     function onContentHeightChanged() {
-      if (win.cardShown && win.page === "settings") Qt.callLater(win.commitCard)
+      if (win.cardShown && (win.page === "settings" || win.page === "system")) Qt.callLater(win.commitCard)
     }
   }
 
@@ -164,7 +164,8 @@ PanelWindow {
     // available page.
     var frozen = win.chips.chips.indexOf(win.page) >= 0 || win.chips.more.indexOf(win.page) >= 0 ||
                  win.page === "timer" || win.page === "recording" ||
-                 win.page === "calendar" || win.page === "reminders"
+                 win.page === "calendar" || win.page === "reminders" ||
+                 win.page === "system"
     var page = frozen ? win.page : Pages.reachable(win.page, avail)
     win.chips = Pages.chips(avail, win.island ? win.island.pageLive : ({}), page)
     if (page !== win.page) { win.page = page; return }   // onPageChanged commits again
@@ -489,7 +490,34 @@ PanelWindow {
     var id = activity && activity.id !== undefined ? String(activity.id) : ""
     if (id === "calendar") return "calendar"
     if (id === "reminder") return "reminders"
+    if (id === "focus" || id === "drives") return "system"
+    if (activity && String(activity.page || "") === "system") return "system"
     return Presentation.splitTarget(activity)
+  }
+  // Activities that route to the System page also name their section. Focus
+  // asks for explicit confirmation before any DND write; drives opens Drives.
+  function systemIntent(activity) {
+    var id = activity && activity.id !== undefined ? String(activity.id) : ""
+    if (id === "focus") return { section: "controls", focusConfirm: true }
+    if (id === "drives") return { section: "drives", focusConfirm: false }
+    if (activity && String(activity.page || "") === "system") {
+      var section = String(activity.section || "controls")
+      if (section !== "controls" && section !== "stats" && section !== "drives" &&
+          section !== "vpn" && section !== "camera") section = "controls"
+      return { section: section, focusConfirm: false }
+    }
+    return null
+  }
+  function applySystemIntent(activity) {
+    if (!win.cardShown || win.page !== "system") return false
+    var intent = win.systemIntent(activity)
+    if (!intent) return false
+    if (intent.focusConfirm) {
+      if (card && typeof card.requestFocusConfirm === "function") return card.requestFocusConfirm()
+      return false
+    }
+    if (card && typeof card.openSystemSection === "function") return card.openSystemSection(intent.section)
+    return false
   }
   function focusForPage(page) {
     if (page !== "calendar" || !win.island || typeof win.island.calendarFocusEvent !== "function") return null
@@ -500,6 +528,7 @@ PanelWindow {
     win.focusEvent = win.focusForPage(target)
     if (target !== "") win.page = target
     win.send("click")
+    if (target === "system" && win.cardShown) win.applySystemIntent(activity)
     if (target !== "" && !win.cardShown) {
       win.page = "music"
       win.focusEvent = null
@@ -520,6 +549,7 @@ PanelWindow {
       win.focusEvent = win.focusForPage(target)
       win.page = target
       win.send("click")
+      if (target === "system" && win.cardShown) win.applySystemIntent(a)
       if (!win.cardShown) {
         win.page = "music"
         win.focusEvent = null
@@ -747,6 +777,7 @@ PanelWindow {
           tint: win.mediaTint
           micInUse: win.island ? win.island.micInUse : false
           cameraInUse: win.island ? win.island.cameraInUse : false
+          hud: win.island ? win.island.hudSource : null
           Behavior on opacity {
             NumberAnimation { duration: Commons.Style.duration(win.slot === "pill" ? 160 : 110); easing.type: Easing.OutCubic }
           }
@@ -790,6 +821,8 @@ PanelWindow {
           island: win.island
           tint: win.mediaTint
           focusEvent: win.focusEvent
+          cardActive: win.cardShown
+          fullscreen: win.fullscreenNow
           onAct: function(id, action, value) { if (win.island) win.island.act(id, action, value) }
           onPageSelected: function(id) { win.page = id }
           onCardClicked: win.send("cardClick")
