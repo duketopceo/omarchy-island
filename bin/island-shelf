@@ -1,0 +1,366 @@
+#!/usr/bin/env python3
+"""Island shelf store: persist local-file references for the Shelf (KTD5).
+
+The store is one versioned JSON object at
+$XDG_STATE_HOME/omarchy-island/shelf.json (falling back to
+$HOME/.local/state/omarchy-island/shelf.json when XDG_STATE_HOME is unset,
+empty or not absolute):
+
+    {"version": 1, "items": [{"path": "/abs/file", "at": 1767000000000}]}
+
+`items` is oldest drop first. Each entry holds an absolute local path and the
+epoch-millisecond time it was last dropped; nothing else is stored. Entries
+expire one hour after their last drop, duplicates collapse to the newest drop,
+and at most 30 entries are kept. Writes are atomic, mode 0600, and serialized
+with an exclusive lock on the state directory.
+
+Commands (each prints one JSON object {"items": [...]} on success):
+  load [--now MS]    Read the store and prune missing, expired, duplicate and
+                     overflow entries; rewrite the store only when it changed.
+  save [--now MS]    Read a model from stdin as JSON: [{"path", "at"}], or
+                     {"items": [...]}. Revalidate every path, prune expired,
+                     duplicate and overflow entries, then atomically replace
+                     the store. Prints the entries actually persisted.
+  prune [--now MS]   Like load, but always rewrites an existing store.
+  clear              Remove the store file. Succeeds when it is already gone.
+
+`--now` overrides the clock (epoch ms) for callers passing their own drop
+time and for tests. File existence is revalidated on every load and action.
+A failure prints one line to stderr and exits 1 (2 for usage errors) without
+replacing an existing store. Only local absolute paths are accepted; a URI
+such as file://host/x or https://x is rejected as a path.
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import fcntl
+import json
+import os
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+VERSION = 1
+TTL_MS = 3600 * 1000
+MAX_ITEMS = 30
+MAX_INPUT_BYTES = 1024 * 1024
+STORE_DIR = "omarchy-island"
+STORE_FILE = "shelf.json"
+
+
+class ShelfError(Exception):
+    """A store, input or filesystem failure reported to the caller."""
+
+
+def state_root() -> Path:
+    xdg = os.environ.get("XDG_STATE_HOME", "")
+    if xdg and os.path.isabs(xdg):
+        return Path(xdg)
+    home = os.environ.get("HOME") or os.path.expanduser("~")
+    return Path(home) / ".local" / "state"
+
+
+def store_path() -> Path:
+    return state_root() / STORE_DIR / STORE_FILE
+
+
+def _valid_path(value: object) -> bool:
+    return isinstance(value, str) and value.startswith("/") and "\x00" not in value
+
+
+def _valid_at(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def _validate_items(raw: object, where: str) -> list[dict]:
+    if not isinstance(raw, list):
+        raise ShelfError(f"{where}: items must be a list")
+    items = []
+    for i, item in enumerate(raw):
+        if not isinstance(item, dict):
+            raise ShelfError(f"{where}: item {i} must be an object")
+        path = item.get("path")
+        at = item.get("at")
+        if not _valid_path(path):
+            raise ShelfError(f"{where}: item {i} path must be an absolute local path")
+        if not _valid_at(at):
+            raise ShelfError(f"{where}: item {i} at must be a non-negative integer")
+        items.append({"path": path, "at": at})
+    return items
+
+
+def decode_store(text: str, path: Path) -> list[dict]:
+    try:
+        obj = json.loads(text)
+    except ValueError as e:
+        raise ShelfError(f"store {path} is not valid JSON: {e}") from None
+    if not isinstance(obj, dict):
+        raise ShelfError(f"store {path}: expected a JSON object")
+    version = obj.get("version")
+    if isinstance(version, bool) or version != VERSION:
+        raise ShelfError(f"store {path}: missing or unsupported version")
+    return _validate_items(obj.get("items"), f"store {path}")
+
+
+def decode_input(text: str) -> list[dict]:
+    try:
+        obj = json.loads(text)
+    except ValueError as e:
+        raise ShelfError(f"invalid JSON on stdin: {e}") from None
+    if isinstance(obj, list):
+        return _validate_items(obj, "input")
+    if isinstance(obj, dict):
+        if "version" in obj:
+            version = obj["version"]
+            if isinstance(version, bool) or version != VERSION:
+                raise ShelfError("input: unsupported version")
+        if "items" not in obj:
+            raise ShelfError("input: expected an item list or an object with items")
+        return _validate_items(obj["items"], "input")
+    raise ShelfError("input: expected an item list or an object with items")
+
+
+def encode(items: list[dict]) -> str:
+    return json.dumps({"version": VERSION, "items": items},
+                      ensure_ascii=False, separators=(",", ":")) + "\n"
+
+
+def _exists(path: str) -> bool:
+    try:
+        return os.path.exists(path)
+    except OSError:
+        return False
+
+
+def normalize(entries: list[dict], now: int) -> list[dict]:
+    """Oldest-first live entries: newest-on-duplicate, unexpired, existing, cap 30."""
+    # Order by last-drop time, keeping input order for equal timestamps. A
+    # duplicate's newest drop therefore lands in the newest slot.
+    ordered = [item for _, item in sorted(enumerate(entries),
+                                          key=lambda pair: (pair[1]["at"], pair[0]))]
+    newest = {item["path"]: item for item in ordered}
+    live = []
+    for item in ordered:
+        if newest[item["path"]] is not item:
+            continue
+        if now - item["at"] >= TTL_MS:
+            continue
+        if not _exists(item["path"]):
+            continue
+        live.append({"path": item["path"], "at": item["at"]})
+    return live[-MAX_ITEMS:]
+
+
+@contextlib.contextmanager
+def locked(directory: Path):
+    """Exclusive lock serializing store mutations via the directory inode."""
+    try:
+        fd = os.open(directory, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+    except OSError as e:
+        raise ShelfError(f"cannot open state directory {directory}: {e.strerror or e}") from None
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield fd
+    finally:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+
+
+def _unlink_quiet(path: str) -> None:
+    try:
+        os.unlink(path)
+    except OSError:
+        pass
+
+
+def atomic_write(path: Path, payload: str, dir_fd: int) -> None:
+    try:
+        fd, tmp = tempfile.mkstemp(prefix=".shelf.", suffix=".tmp", dir=str(path.parent))
+    except OSError as e:
+        raise ShelfError(f"cannot write store {path}: {e.strerror or e}") from None
+    try:
+        os.fchmod(fd, 0o600)
+        handle = os.fdopen(fd, "w", encoding="utf-8")
+    except BaseException as e:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        _unlink_quiet(tmp)
+        if isinstance(e, OSError):
+            raise ShelfError(f"cannot write store {path}: {e.strerror or e}") from None
+        raise
+    try:
+        with handle:
+            handle.write(payload)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp, path)
+        tmp = None
+        try:
+            os.fsync(dir_fd)
+        except OSError:
+            pass
+    except OSError as e:
+        raise ShelfError(f"cannot write store {path}: {e.strerror or e}") from None
+    finally:
+        if tmp is not None:
+            _unlink_quiet(tmp)
+
+
+def _read_store(path: Path) -> list[dict] | None:
+    try:
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None
+    except UnicodeDecodeError:
+        raise ShelfError(f"store {path} is not valid UTF-8") from None
+    except OSError as e:
+        raise ShelfError(f"cannot read store {path}: {e.strerror or e}") from None
+    return decode_store(text, path)
+
+
+def _mode_loose(path: Path) -> bool:
+    try:
+        return (os.stat(path).st_mode & 0o777) != 0o600
+    except OSError:
+        return False
+
+
+def cmd_load(now: int) -> list[dict]:
+    path = store_path()
+    if not path.exists():
+        return []
+    with locked(path.parent) as dir_fd:
+        raw = _read_store(path)
+        if raw is None:
+            return []
+        items = normalize(raw, now)
+        if items != raw or _mode_loose(path):
+            atomic_write(path, encode(items), dir_fd)
+        return items
+
+
+def cmd_prune(now: int) -> list[dict]:
+    path = store_path()
+    if not path.exists():
+        return []
+    with locked(path.parent) as dir_fd:
+        raw = _read_store(path)
+        if raw is None:
+            return []
+        items = normalize(raw, now)
+        atomic_write(path, encode(items), dir_fd)
+        return items
+
+
+def _ensure_store_dir(path: Path) -> None:
+    try:
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    except OSError as e:
+        raise ShelfError(f"cannot create state directory {path.parent}: {e.strerror or e}") from None
+
+
+def cmd_save(now: int) -> list[dict]:
+    try:
+        payload = sys.stdin.buffer.read(MAX_INPUT_BYTES + 1)
+    except OSError as e:
+        raise ShelfError(f"cannot read stdin: {e.strerror or e}") from None
+    if len(payload) > MAX_INPUT_BYTES:
+        raise ShelfError("input too large")
+    try:
+        text = payload.decode("utf-8")
+    except UnicodeDecodeError:
+        raise ShelfError("input is not valid UTF-8") from None
+    if not text.strip():
+        raise ShelfError("expected JSON on stdin")
+    entries = decode_input(text)
+    items = normalize(entries, now)
+    path = store_path()
+    _ensure_store_dir(path)
+    with locked(path.parent) as dir_fd:
+        atomic_write(path, encode(items), dir_fd)
+    return items
+
+
+def cmd_clear() -> list[dict]:
+    path = store_path()
+    if not path.exists():
+        return []
+    with locked(path.parent) as dir_fd:
+        try:
+            path.unlink()
+        except FileNotFoundError:
+            pass
+        except OSError as e:
+            raise ShelfError(f"cannot remove store {path}: {e.strerror or e}") from None
+        try:
+            os.fsync(dir_fd)
+        except OSError:
+            pass
+    return []
+
+
+def _nonneg_int(value: str) -> int:
+    try:
+        number = int(value, 10)
+    except ValueError:
+        raise argparse.ArgumentTypeError("must be an integer") from None
+    if number < 0:
+        raise argparse.ArgumentTypeError("must be non-negative")
+    return number
+
+
+def build_parser() -> argparse.ArgumentParser:
+    ap = argparse.ArgumentParser(
+        prog="island-shelf",
+        description="Persist the Island file shelf (versioned JSON, mode 0600, atomic).")
+    sub = ap.add_subparsers(dest="command", required=True)
+    for name, help_text in (
+        ("load", "read and prune the store; rewrite it only when it changed"),
+        ("save", "validate a JSON model on stdin and atomically replace the store"),
+        ("prune", "prune the store and always rewrite it when it exists"),
+    ):
+        p = sub.add_parser(name, help=help_text, description=help_text)
+        p.add_argument("--now", type=_nonneg_int, default=None, metavar="MS",
+                       help="current time in epoch milliseconds (default: wall clock)")
+    sub.add_parser("clear", help="remove the store file; succeeds when absent")
+    return ap
+
+
+def emit(items: list[dict]) -> None:
+    line = json.dumps({"items": items}, ensure_ascii=False, separators=(",", ":")) + "\n"
+    sys.stdout.buffer.write(line.encode("utf-8"))
+    sys.stdout.buffer.flush()
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    try:
+        if args.command == "clear":
+            items = cmd_clear()
+        else:
+            now = args.now if args.now is not None else int(time.time() * 1000)
+            if args.command == "load":
+                items = cmd_load(now)
+            elif args.command == "save":
+                items = cmd_save(now)
+            else:
+                items = cmd_prune(now)
+    except ShelfError as e:
+        print(f"island-shelf: {e}", file=sys.stderr)
+        return 1
+    except OSError as e:
+        print(f"island-shelf: {e.strerror or e}", file=sys.stderr)
+        return 1
+    emit(items)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
