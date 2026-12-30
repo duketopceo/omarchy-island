@@ -24,6 +24,11 @@ Item {
   function current(key) {
     return page.island && page.island.settings ? page.island.settings[key] === true : SettingsGroups.defaultFor(key)
   }
+  function valueFor(key) {
+    if (page.island && page.island.settings && page.island.settings[key] !== undefined)
+      return page.island.settings[key]
+    return SettingsGroups.choiceDefault(key)
+  }
   function commit(edit) {
     if (!page.island) return
     page.lastResult = page.island.saveSettings(edit)
@@ -80,6 +85,65 @@ Item {
         x: row.checked ? track.width - width - 2 : 2
         color: "white"
         Behavior on x { NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
+      }
+    }
+  }
+
+  component ChoiceRow: Rectangle {
+    id: row
+    property string label: ""
+    property var options: []
+    property var value: undefined
+    signal chosen(var next)
+    height: 36
+    radius: 10
+    color: Qt.rgba(1, 1, 1, 0.06)
+
+    Face {
+      anchors.left: parent.left
+      anchors.leftMargin: 12
+      anchors.right: choiceControls.left
+      anchors.rightMargin: 8
+      anchors.verticalCenter: parent.verticalCenter
+      text: row.label
+      color: "white"
+      opacity: 0.92
+      font.pixelSize: 12
+      font.weight: Font.Medium
+      elide: Text.ElideRight
+    }
+
+    Row {
+      id: choiceControls
+      anchors.right: parent.right
+      anchors.rightMargin: 6
+      anchors.verticalCenter: parent.verticalCenter
+      spacing: 4
+
+      Repeater {
+        model: row.options
+
+        DnButton {
+          id: choiceButton
+          required property var modelData
+          readonly property bool active: row.value === modelData.value
+          width: Math.max(48, choiceLabel.implicitWidth + 16)
+          height: 26
+          radius: 13
+          fillColor: choiceButton.active ? Qt.rgba(1, 1, 1, 0.18) : "transparent"
+          hoverColor: Qt.rgba(1, 1, 1, 0.10)
+          pressColor: Qt.rgba(1, 1, 1, 0.20)
+          onClicked: row.chosen(modelData.value)
+          Face {
+            id: choiceLabel
+            anchors.centerIn: parent
+            text: choiceButton.modelData.label
+            color: "white"
+            opacity: choiceButton.active ? 1 : 0.62
+            font.pixelSize: 11
+            font.weight: choiceButton.active ? Font.DemiBold : Font.Medium
+          }
+        }
       }
     }
   }
@@ -222,6 +286,7 @@ Item {
           readonly property string groupId: modelData.id
           readonly property string groupTitle: modelData.title
           readonly property var toggles: modelData.toggles
+          readonly property var choices: modelData.choices || []
           visible: page.selectedGroup === group.groupId
           width: settingsColumn.width
           spacing: 8
@@ -252,6 +317,23 @@ Item {
               }
             }
 
+          }
+
+          Repeater {
+            model: group.choices
+
+            ChoiceRow {
+              required property var modelData
+              width: parent.width
+              label: modelData.label
+              options: modelData.options
+              value: page.valueFor(modelData.key)
+              onChosen: function(next) {
+                var edit = {}
+                edit[modelData.key] = next
+                page.commit(edit)
+              }
+            }
           }
 
           Rectangle {

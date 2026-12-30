@@ -85,8 +85,14 @@ function nextPollMs(data, now) {
   return next ? Math.ceil(next.at * 1000 - now) + POLL_AFTER_MS : 0
 }
 
+// Pending reminders count for entries that mirror the activity source.
+function pendingCount(data, now) {
+  return _pending(data, now).length
+}
+
 if (typeof module !== "undefined") {
   module.exports = {
-    PRIORITY: PRIORITY, GLYPHS: GLYPHS, parse: parse, fmt: fmt, activity: activity, nextPollMs: nextPollMs
+    PRIORITY: PRIORITY, GLYPHS: GLYPHS, parse: parse, fmt: fmt, activity: activity,
+    nextPollMs: nextPollMs, pendingCount: pendingCount
   }
 }

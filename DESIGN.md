@@ -11,8 +11,12 @@ supplies the live surfaces (timer, recording, HUD, alerts) and control style.
 No upstream source is copied.
 
 Parity is not complete. Boring's upstream card is 640 x 190; this Home is
-intentionally 720 x 224 for the Omarchy layout and screenshot target. Lyrics,
-favorites and other macOS-only DynamicNotch features are not faked or present.
+intentionally 720 x 224 for the Omarchy layout and screenshot target. Lyrics
+are implemented as an opt-in pane backed by the real helper; favorites remain
+absent because MPRIS has no interoperable operation. The System controls page
+and interactive HUD controls (U7), expanded system statistics (U8), camera mirror
+(U9), removable drives (U10) and VPN providers (U11) are not integrated yet.
+No macOS-only feature is faked or shown as a dead control.
 
 ## Geometry (`Geom.js`, `Notch.js`)
 
@@ -26,7 +30,7 @@ All geometry is in logical pixels.
 | No-cutout pill width | 220 idle/media | Capsule floor, not the notched shape |
 | Ear growth | Content-driven | Clamped to the screen margin in `Notch.js` |
 | Home card | 720 x 224 | Clamped to screen width minus 16 |
-| Utility card | 640 wide | 190–420 tall, measured from content |
+| Utility card | 640 wide | 190–420 tall, measured from content; Calendar and Reminders use a fixed 344 px card height |
 | Timer setup | 362 x 167 | Built-in panel; screen clamped |
 | Running Timer | 372 x 92 | Built-in panel; screen clamped |
 | Screen recording | 332 x 92 | Built-in panel; screen clamped |
@@ -95,7 +99,8 @@ the capsule floor.
 - Omarchy's `Style.font` supplies the shell family and sizes.
 - Home uses compact metrics: 9–11 px for badges, eyebrow and secondary lines,
   13 px for controls and body, 17 px for the track title. Calendar labels are
-  10–11 px; event titles and times are 11 px. Utility tabs are 13 px.
+  9–14 px across header, week strip and event text. Media lyrics use 11–14 px
+  with the active line in accent; utility tabs are 13 px.
 - Compact notch text stays at Omarchy's compact size.
 - Muted text is drawn with `Color.muted` or explicit white opacity; it is not
   a second dark colour on black.
@@ -111,36 +116,52 @@ the capsule floor.
   labeled tabs are at least 64 px wide with 24 px horizontal padding.
 - Home: 24 px side padding. Header shortcuts sit in a 32 x 28 px action row
   with 4 px gaps. The left column is 432 px wide: 112 x 112 player art,
-  16 px art gap, and a 304 px track stack. Idle quick tiles are 44 px high
+  16 px art gap, and a 304 px track stack. `MediaControls` occupies the
+  track stack with 20 px left inset and 48 px reserved for the headphones
+  button; the lyrics pane shares that width. Idle quick tiles are 44 px high
   in a 2 x 2 grid with 8 px gaps.
-- Calendar column is 216 px wide: 48 px month and 168 px week strip
-  (seven 24 px cells), then a divider and event rows 32 px high with an
-  8 px row gap and a 3 x 24 px tint bar. Three rows fit exactly in 144 px;
-  longer days scroll in a flickable.
+- Calendar column is 216 x 144 px and is rendered by `CalendarHomePanel` at
+  the same grid origin. Its header holds month/year navigation, a 64 px left
+  block and a seven-cell week strip using the configured Monday or Sunday
+  start, then a divider and 32 px event rows in a tight column with a 3 px
+  tint bar. Event detail replaces the panel content in place. Three rows fit
+  in the remaining height; longer days scroll in a flickable.
+- Media controls combine a 16 px progress/seek row and a 32 px transport/mode
+  row (52 or 32 px implicit height). When lyrics are visible the track stack
+  starts at y 2, controls sit at y 38, and the 44 px lyrics pane follows at
+  y 92, still inside the 144 px body.
 - Messages uses two equal 290 px columns with 12 px column and row gaps,
   56 px tiles, 36 px avatars, and a 24 px summary bar. Open Blip is a
   96 x 28 px action.
 - Shelf rows are 56 px high with 8 px gaps and 12 px inset. Actions are
   28 px high with 10 px padding and 8 px gaps. A 12 px gutter holds the
-  4 px scrollbar. The empty state fills 144 px.
-- Utility pages share 24 px side padding and 8 px bottom padding.
-- Settings rows are 28 px controls in a compact grid beneath six group tabs.
-  Toggles use the accent when on. Open delay and animation scale step by 10
-  (ms/%); close delay steps by 50 ms. Pointer wheel scroll is 56 px per step,
+  4 px scrollbar. The empty state fills 144 px. Multi-select uses the same row
+  geometry with check state and group actions.
+- Utility pages share 24 px side padding and 8 px bottom padding. Calendar and
+  Reminders use a fixed 344 px total card height and scroll their lists
+  internally inside the page area; their Back action returns to Home
+  (Reminders returns to Calendar when opened from there).
+- Settings uses six group tabs (28 px high) above 36 px toggle/choice rows.
+  Choices render explicit option buttons; `weekStart` offers Monday (1) and
+  Sunday (0). Toggles use the accent when on. Open delay and animation scale
+  step by 10 (ms/%); close delay steps by 50 ms. Pointer wheel scroll is
   clamped to content. Selecting a group notifies the window so the open card
   commits the selected group's height instead of clipping taller groups.
 
 ## Pages (`Pages.js`)
 
-The page set is Home, Messages, Shelf, Settings, Timer and Screen Recording.
-Home, Timer and Settings always exist.
+The page set is Home, Messages, Shelf, Settings, Timer, Screen Recording,
+Calendar and Reminders. Home, Timer, Calendar, Reminders and Settings always
+exist as reachable pages; Calendar and Reminders do not become chips.
 
 - `PAGE_IDS` fixes utility chip order: Home, Messages, Shelf, Settings.
-- `ALWAYS` marks Home (`music`), Settings and Timer.
+- `EXTRA_IDS` holds Timer, Screen Recording, Calendar and Reminders.
+- `ALWAYS` marks Home (`music`), Settings, Timer, Calendar and Reminders.
 - Messages exists when `messages` is on and Blip state is readable, not only
   when there are unread chats. Shelf depends on `shelf`.
 - Screen Recording exists only while Omarchy's recorder reports an active pid.
-- Timer and Screen Recording are reachable pages but never tab chips.
+- Timer, Screen Recording, Calendar and Reminders are reachable pages but never
+  tab chips.
 - `chips()` returns visible chips only in fixed order. `reachable()` maps an
   unknown or hidden request to the first available page.
 - Aliases `now` and `home` map to the internal page id `music`, which renders
@@ -156,10 +177,15 @@ Home, Timer and Settings always exist.
 - `timer` -> `TimerSetupView` when idle, `TimerView` while running, paused or
   finished.
 - `screenrecording` -> `ScreenRecordingView`.
-- `utility` -> Messages, Shelf or Settings with the utility header.
+- `utility` -> Messages, Shelf, Calendar, Reminders or Settings with the
+  utility header. Calendar receives the card's `focusEvent` and opens that
+  event's detail; Reminders tracks whether it came from Calendar so Back
+  returns to Calendar or Home. The Calendar header carries a Reminders button.
 
-Utility heights are measured from content and clamped to 190–420. Home has a
-fixed 224 px body height. Neither changes while that surface remains open.
+Utility heights are measured from content and clamped to 190–420, except
+Calendar and Reminders, whose card height is fixed at 344 px (their page
+components also report `heightFor() = 344`). Home has a fixed 224 px body
+height. Neither changes while that surface remains open.
 
 ## Home contract
 
@@ -167,16 +193,27 @@ fixed 224 px body height. Neither changes while that surface remains open.
 
 - Left: selected Home pill, plus Shelf and Messages chips when available.
   Messages carries a red badge showing unread count, capped at `9+`.
-- Right: Timer button, Record button (red stop square while active), Settings
-  gear, and real battery percent plus gauge only when `batteryKnown`.
+- Right: Reminders entry when reminders are enabled (label `Reminders` or
+  `Reminders · N` from the live source count; opens the Reminders subpage),
+  Timer button, Record button (red stop square while active), Settings gear,
+  and real battery percent plus gauge only when `batteryKnown`. Reminders is a
+  subpage entry, not a chip.
 
 ### Player
 
-- Active: ArtImage, centered title, artist, player identity, elapsed and total
-  time, progress scrubber, previous, play/pause and next.
-- Controls emit real `act("media", ...)` actions. Seek comes from the drag
-  position. Unsupported media actions are disabled.
-- Headphones opens the output picker.
+- Active: ArtImage, centered title, artist, player identity and
+  `MediaControls`. The controls expose elapsed/total time and a real seek
+  scrubber (when position support and a positive length), transport buttons,
+  and capability-gated Shuffle, Repeat and playback-rate buttons. Headphones
+  opens the output picker.
+- Controls emit real `act("media", ...)` actions for toggle, next, previous,
+  shuffle, loop, rate and absolute seek seconds. Unsupported media actions are
+  hidden or disabled; no favorite button exists.
+- `MediaLyricsView` renders when `settings.lyrics` is true and the source view
+  is not off/empty. Synced state shows previous/active/next plain-text lines;
+  static state is a clipped, scrollable plain-text pane; loading/no-match/
+  unavailable show explicit messages. It shares the controls width and fits
+  below the controls inside Home's 144 px body.
 - Idle: `Nothing playing` and a 2 x 2 grid for Timer, Record, Messages and
   Shelf. Record reads `Start REC` or `Stop REC`; unavailable features render
   disabled.
@@ -191,16 +228,22 @@ fixed 224 px body height. Neither changes while that surface remains open.
 
 ### Calendar
 
-- 216 px right column. Header shows short month and year. Week strip is Sunday
-  through Saturday. Today is accent blue; the selected day has a filled blue
-  circle.
-- Clicking a day selects it. `eventsForDay` filters the eight-day poll to that
-  local day, all-day entries first, then timed entries by start.
+- 216 x 144 px right column rendered by `CalendarHomePanel`. Header shows
+  short month and year with previous/next week arrows and a calendar button.
+  Week strip starts Monday or Sunday from `weekStart`. Today is accent blue;
+  the selected day has a filled blue circle.
+- Clicking a day selects it. `eventsForDay` filters the four-week source poll
+  to that local day, all-day entries first, then timed entries by start.
+  `hideAllDay` filters all-day entries on Home only.
 - Rows show a tint bar, real title and `eventWhen` text. Lists longer than
-  three rows use a Flickable.
+  three rows use a Flickable. Clicking a row opens inline `EventDetail`;
+  join routes allowlisted URLs through `CalendarSource`/`xdg-open`, dismiss
+  routes the key to `CalendarSource` and the shared alert dismissal map.
 - Empty text: `No events today`, `No events`, `Enjoy your free time!`.
-- Home and the timed calendar alert share `bin/island-calendar` and the
-  `calendar` setting. All-day events never become a timed alert.
+- Home, Calendar page and the timed calendar alert share `bin/island-calendar`
+  and the `calendar` setting. All-day events never become a timed alert.
+  Opening the card refreshes the source; closing resets week offset to today
+  so browsed weeks do not leak into the activity.
 
 ## Utility page contracts
 
@@ -215,11 +258,41 @@ fixed 224 px body height. Neither changes while that surface remains open.
   falls back to opening Blip.
 - Message bodies are never read or shown.
 
+### Calendar page
+
+- Shared four-week page opened from the Home calendar button, a calendar
+  activity, or IPC. It renders the source range, week grid, selected day list
+  and `EventDetail`, with Back closing detail first and then returning Home.
+- A `focusEvent` from an activity opens that event's detail directly when the
+  page becomes current. Join and dismiss use the same `CalendarSource` routes
+  as Home. When `calendar` is off the page shows its off state.
+- The utility header carries a Reminders button when reminders are enabled.
+
+### Reminders
+
+- Pending rows come only from `omarchy-reminder show --json`; raw timer unit
+  files are never parsed. Create validates positive whole minutes and an
+  optional single-line message (max 200 characters), invokes
+  `omarchy-reminder <minutes> [message]`, and re-reads after completion.
+- Clear all invokes `omarchy-reminder clear` (no per-item cancel exists in the
+  CLI) and re-reads. Open overlay invokes `omarchy-reminder -i`. Refresh
+  re-reads. Busy state disables actions; errors are shown without optimistic
+  rows.
+- Back returns to Calendar when opened from there, otherwise Home. The count
+  mirrors `ReminderSource`, which derives pending count from the same poll and
+  clock as its activity.
+- Empty list shows the helper empty state; no fake rows are rendered.
+
 ### Shelf
 
-- Accepts dropped file URLs only.
-- Holds references in memory for one hour; files are not copied.
-- Rows open, reveal, copy path or remove an entry.
+- Accepts dropped file URLs only; files are never copied into the shelf.
+- `shelfPersist` uses the helper-backed store via `bin/island-shelf` so items
+  survive restarts; when off entries stay in memory for one hour.
+  `shelfReverse` reverses row order. The shelf refreshes when the card opens.
+- Rows open, reveal, copy path or remove an entry; multi-select supports open
+  many, copy paths and remove many with the existing `ShelfPage` contract.
+  Busy/loading/loaded/helper error state is exposed, and helper failures are
+  shown rather than replaced with fake rows.
 - Empty text: `Drop files on the island` and `Dropped files wait here for an
   hour`.
 
@@ -227,13 +300,15 @@ fixed 224 px body height. Neither changes while that surface remains open.
 
 - Activities: Alerts, Messages (Blip).
 - Appearance: Sans font, Edge light, Open delay, Close delay, Animation scale.
-- Media: Media, Web album art.
-- Calendar: Calendar, Reminders.
-- Shelf: Shelf.
+- Media: Media, Web album art, Lyrics (opt-in, default off).
+- Calendar: Calendar, Reminders, Hide all-day on Home, Week starts choice
+  (Monday 1 default, Sunday 0).
+- Shelf: Shelf, Keep shelf across restarts (default on), Reverse shelf order
+  (default off).
 - System: Volume HUD, Charging, Privacy dots, Bluetooth.
 - Changes save immediately to the plugin entry in shell.json. Identical values
-  are not written. Each toggle belongs to exactly one group. Numeric values
-  clamp to typed bounds; enum values accept only listed options.
+  are not written. Each toggle and choice belongs to exactly one group.
+  Numeric values clamp to typed bounds; enum values accept only listed options.
 
 ## Live surfaces
 

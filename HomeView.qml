@@ -1,13 +1,11 @@
 import QtQuick 6.11
-import "Calendar.js" as Calendar
-import "Media.js" as Media
 import "Layout.js" as Layout
 
 // Boring Notch's wide Home, rebuilt for Omarchy: header shortcuts, the real
-// player (or real quick actions when idle), and a calendar column whose week
-// strip and event list come from bin/island-calendar. Every control either
-// calls a live Island action or is disabled; there are no decorative buttons
-// and no invented lyrics or favourites.
+// media controls/opt-in lyrics (or real quick actions when idle), and a
+// CalendarHomePanel column fed by CalendarSource. Every control either calls
+// a live Island action or is disabled; there are no decorative buttons and no
+// invented lyrics or favourites.
 Item {
   id: view
   property var island: null
@@ -60,35 +58,33 @@ Item {
   readonly property string identityText: view.hasMedia
     ? (view.activity.identity && view.activity.identity !== view.artistText && view.activity.identity !== view.titleText
        ? String(view.activity.identity) : "") : ""
-  readonly property real pos: view.hasMedia ? Number(view.activity.position) || 0 : 0
-  readonly property real len: view.hasMedia ? Number(view.activity.length) || 0 : 0
-  readonly property real progress: view.len > 0 ? Math.max(0, Math.min(1, view.pos / view.len)) : 0
-  property real scrub: -1
+  readonly property var mediaSource: view.island && view.island.mediaSource ? view.island.mediaSource : null
+  readonly property bool lyricsOn: view.island && view.island.settings ? view.island.settings.lyrics === true : false
+  readonly property var lyricsModel: view.mediaSource ? view.mediaSource.lyricsView : null
+  readonly property string lyricsState: view.lyricsModel && view.lyricsModel.state !== undefined
+    ? String(view.lyricsModel.state) : "off"
+  readonly property bool lyricsShown: view.hasMedia && view.lyricsOn &&
+    view.lyricsState !== "off" && view.lyricsState !== "empty"
+  readonly property bool remindersOk: view.island && view.island.settings
+    ? view.island.settings.reminders === true : false
+  readonly property int reminderCount: view.island && view.island.reminderCount !== undefined
+    ? Math.max(0, Number(view.island.reminderCount) || 0) : 0
+  readonly property string uiFont: {
+    var p = view.parent
+    while (p) {
+      if (p.uiFont !== undefined) return String(p.uiFont)
+      p = p.parent
+    }
+    return ""
+  }
   property bool pickerOpen: false
 
-  readonly property real today: Calendar.startOfDay(view.now.getTime())
-  property real selectedDay: Calendar.startOfDay(new Date().getTime())
-  readonly property var weekDays: Calendar.week(view.now.getTime())
-  readonly property var dayEvents: Calendar.eventsForDay(
-    view.island && view.island.calendarEvents ? view.island.calendarEvents : [], view.selectedDay)
-
   onActivityChanged: if (!view.hasMedia) view.pickerOpen = false
-  onVisibleChanged: {
-    if (view.visible) view.selectedDay = view.today
-    else view.pickerOpen = false
-  }
+  onVisibleChanged: if (!view.visible) view.pickerOpen = false
   onPickerOpenChanged: {
     if (view.pickerOpen && view.island) view.island.refreshAudio()
   }
 
-  function seekAt(x, trackWidth, done) {
-    if (!view.hasMedia || view.activity.canSeek !== true || view.len <= 0 || trackWidth <= 0) return
-    var f = Math.max(0, Math.min(1, x / trackWidth))
-    if (done) {
-      view.scrub = -1
-      view.act("media", "seek", Media.seekTarget(f, view.len))
-    } else view.scrub = f
-  }
   function chooseSink(name) {
     if (view.island) view.island.setAudioSink(name)
     view.pickerOpen = false
@@ -168,6 +164,32 @@ Item {
       anchors.verticalCenter: parent.verticalCenter
       spacing: view.actionGap
 
+      DnButton {
+        id: homeReminders
+        objectName: "homeRemindersEntry"
+        visible: view.remindersOk
+        width: Math.max(view.actionSize, homeRemindersLabel.implicitWidth + 22)
+        height: view.actionH; radius: 8
+        onClicked: view.openPage("reminders")
+        Row {
+          anchors.centerIn: parent
+          spacing: 5
+          NotchIcon {
+            width: 14; height: 14; name: "timer"; color: "white"
+            opacity: homeReminders.hovered ? 0.95 : 0.72
+            anchors.verticalCenter: parent.verticalCenter
+          }
+          Face {
+            id: homeRemindersLabel
+            anchors.verticalCenter: parent.verticalCenter
+            text: view.reminderCount > 0 ? "Reminders · " + view.reminderCount : "Reminders"
+            color: "white"
+            opacity: homeReminders.hovered ? 1 : 0.86
+            font.pixelSize: 11
+            font.weight: Font.Medium
+          }
+        }
+      }
       DnButton {
         width: view.actionSize; height: view.actionH; radius: 8
         onClicked: view.openPage("timer")
@@ -281,9 +303,9 @@ Item {
       Item {
         id: trackInfo
         x: Layout.home.art + Layout.home.artGap
-        y: Layout.home.artY
+        y: view.lyricsShown ? 2 : Layout.home.artY
         width: Math.max(0, musicPanel.width - Layout.home.art - Layout.home.artGap)
-        height: Layout.home.art
+        height: view.lyricsShown ? Math.max(0, musicPanel.height - 4) : Layout.home.art
 
         Face {
           x: 0; y: Layout.home.playerTitleY
@@ -297,8 +319,8 @@ Item {
           maximumLineCount: 1
         }
         Face {
-          x: 0; y: Layout.home.playerArtistY
-          width: parent.width; height: Layout.home.playerArtistH
+          x: 0; y: view.lyricsShown ? 20 : Layout.home.playerArtistY
+          width: parent.width; height: view.lyricsShown ? 16 : Layout.home.playerArtistH
           text: view.artistText
           visible: text !== ""
           color: view.tint
@@ -312,7 +334,7 @@ Item {
           x: 0; y: Layout.home.playerIdentityY
           width: parent.width; height: Layout.home.playerIdentityH
           text: view.identityText
-          visible: text !== ""
+          visible: text !== "" && !view.lyricsShown
           color: "white"
           opacity: 0.46
           font.pixelSize: 11
@@ -322,115 +344,44 @@ Item {
           maximumLineCount: 1
         }
 
-        Item {
-          id: progressRow
-          x: 0; y: Layout.home.playerProgressY
-          width: parent.width; height: 16
-
-          Face {
-            id: elapsedText
-            anchors.left: parent.left
-            anchors.verticalCenter: parent.verticalCenter
-            width: 34
-            text: Media.fmt(view.scrub >= 0 ? view.scrub * view.len : view.pos)
-            color: Qt.rgba(1, 1, 1, 0.58)
-            font.pixelSize: 10
-            font.weight: Font.Medium
-            font.features: ({ "tnum": 1 })
-          }
-          Face {
-            id: totalText
-            anchors.right: parent.right
-            anchors.verticalCenter: parent.verticalCenter
-            width: 34
-            horizontalAlignment: Text.AlignRight
-            text: view.len > 0 ? Media.fmt(view.len) : "--:--"
-            color: Qt.rgba(1, 1, 1, 0.58)
-            font.pixelSize: 10
-            font.weight: Font.Medium
-            font.features: ({ "tnum": 1 })
-          }
-          Item {
-            id: track
-            anchors.left: elapsedText.right
-            anchors.leftMargin: 6
-            anchors.right: totalText.left
-            anchors.rightMargin: 6
-            anchors.verticalCenter: parent.verticalCenter
-            height: 16
-
-            Rectangle {
-              anchors.verticalCenter: parent.verticalCenter
-              width: parent.width
-              height: trackArea.containsMouse || trackArea.pressed ? 9 : 6
-              radius: height / 2
-              color: Qt.rgba(1, 1, 1, 0.16)
-              Behavior on height { NumberAnimation { duration: 100 } }
-              Rectangle {
-                width: parent.width * (view.scrub >= 0 ? view.scrub : view.progress)
-                height: parent.height
-                radius: parent.radius
-                color: trackArea.containsMouse || trackArea.pressed
-                  ? Qt.rgba(1, 1, 1, 0.92) : Qt.rgba(1, 1, 1, 0.62)
-                Behavior on color { ColorAnimation { duration: 100 } }
-              }
-            }
-            MouseArea {
-              id: trackArea
-              anchors.fill: parent
-              hoverEnabled: true
-              enabled: view.hasMedia && view.activity.canSeek === true && view.len > 0
-              cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-              onPressed: function(mouse) { view.seekAt(mouse.x, track.width, false) }
-              onPositionChanged: function(mouse) { if (pressed) view.seekAt(mouse.x, track.width, false) }
-              onReleased: function(mouse) { view.seekAt(mouse.x, track.width, true) }
-              onCanceled: view.scrub = -1
-            }
-          }
+        MediaControls {
+          id: homeMediaControls
+          objectName: "homeMediaControls"
+          x: 20
+          y: view.lyricsShown ? 38 : Layout.home.playerProgressY
+          width: Math.max(0, parent.width - 48)
+          activity: view.activity
+          textColor: "white"
+          mutedColor: Qt.rgba(1, 1, 1, 0.58)
+          accentColor: view.tint
+          fontFamily: view.uiFont
+          onShuffleRequested: view.act("media", "shuffle", 0)
+          onLoopRequested: view.act("media", "loop", 0)
+          onRateRequested: view.act("media", "rate", 0)
+          onPreviousRequested: view.act("media", "previous", 0)
+          onToggleRequested: view.act("media", "toggle", 0)
+          onNextRequested: view.act("media", "next", 0)
+          onSeekRequested: function(seconds) { view.act("media", "seek", seconds) }
         }
 
-        Row {
-          anchors.horizontalCenter: parent.horizontalCenter
-          y: Layout.home.playerControlsY
-          spacing: 6
-
-          DnButton {
-            width: 32; height: 32; radius: 16
-            enabled: view.hasMedia && view.activity.canGoPrevious === true
-            hoverColor: Qt.rgba(1, 1, 1, 0.10)
-            pressColor: Qt.rgba(1, 1, 1, 0.16)
-            onClicked: view.act("media", "previous", 0)
-            NotchIcon {
-              anchors.centerIn: parent
-              width: 20; height: 20; name: "prev"; color: "white"
-            }
-          }
-          DnButton {
-            width: 32; height: 32; radius: 16
-            enabled: view.hasMedia && view.activity.canTogglePlaying === true
-            hoverColor: Qt.rgba(1, 1, 1, 0.10)
-            pressColor: Qt.rgba(1, 1, 1, 0.16)
-            onClicked: view.act("media", "toggle", 0)
-            NotchIcon {
-              anchors.centerIn: parent
-              width: 22; height: 22; name: view.playing ? "pause" : "play"; color: "white"
-            }
-          }
-          DnButton {
-            width: 32; height: 32; radius: 16
-            enabled: view.hasMedia && view.activity.canGoNext === true
-            hoverColor: Qt.rgba(1, 1, 1, 0.10)
-            pressColor: Qt.rgba(1, 1, 1, 0.16)
-            onClicked: view.act("media", "next", 0)
-            NotchIcon {
-              anchors.centerIn: parent
-              width: 20; height: 20; name: "next"; color: "white"
-            }
-          }
+        MediaLyricsView {
+          id: homeLyrics
+          objectName: "homeLyrics"
+          x: homeMediaControls.x
+          y: homeMediaControls.y + homeMediaControls.implicitHeight + 2
+          width: homeMediaControls.width
+          height: view.lyricsShown ? 44 : 0
+          lyricsEnabled: view.lyricsOn
+          view: view.lyricsModel
+          textColor: "white"
+          mutedColor: Qt.rgba(1, 1, 1, 0.58)
+          accentColor: view.tint
+          fontFamily: view.uiFont
         }
+
         DnButton {
           anchors.right: parent.right
-          y: Layout.home.playerControlsY
+          y: view.lyricsShown ? 38 : Layout.home.playerControlsY
           width: 32; height: 32; radius: 16
           enabled: view.hasMedia
           hoverColor: Qt.rgba(1, 1, 1, 0.10)
@@ -552,161 +503,28 @@ Item {
     }
   }
 
-  // ---- right column: Boring's calendar, real events ----
-  Item {
-    id: calendar
+  // ---- right column: Home's calendar panel, fed by CalendarSource ----
+  CalendarHomePanel {
+    id: homeCalendarPanel
+    objectName: "homeCalendarPanel"
     x: view.calX
     y: view.bodyY
     width: view.calW
     height: Math.max(0, view.bodyBottom - view.bodyY)
     visible: !view.pickerOpen
-
-    Item {
-      x: 0; y: 0
-      width: Layout.home.calMonthW; height: Layout.home.calHeaderH
-      Face {
-        x: 0; y: 0
-        text: Calendar.monthShort(view.selectedDay)
-        color: "white"
-        font.pixelSize: 18
-        font.weight: Font.DemiBold
-      }
-      Face {
-        x: 0; y: 24
-        text: Calendar.year(view.selectedDay)
-        color: Qt.rgba(1, 1, 1, 0.62)
-        font.pixelSize: 13
-        font.weight: Font.Normal
-      }
+    source: view.island && view.island.calendarSource ? view.island.calendarSource : null
+    island: view.island
+    events: view.island && view.island.calendarEvents ? view.island.calendarEvents : []
+    now: view.now
+    weekStart: view.island && view.island.settings && view.island.settings.weekStart === 0 ? 0 : 1
+    hideAllDay: view.island && view.island.settings ? view.island.settings.hideAllDay === true : false
+    tint: view.tint
+    onCalendarRequested: view.openPage("calendar")
+    onJoinRequested: function(url) {
+      if (view.island && view.island.calendarSource) view.island.calendarSource.join(url)
     }
-
-    Row {
-      id: weekRow
-      x: Layout.home.calMonthW; y: 0
-      width: Layout.home.weekCellW * 7; height: Layout.home.calHeaderH
-      spacing: 0
-      Repeater {
-        model: view.weekDays
-        DnButton {
-          id: dayCell
-          required property var modelData
-          readonly property bool selected: view.selectedDay === modelData.start
-          width: Layout.home.weekCellW; height: Layout.home.calHeaderH; radius: 10
-          fillColor: "transparent"
-          hoverColor: Qt.rgba(1, 1, 1, 0.08)
-          pressColor: Qt.rgba(1, 1, 1, 0.14)
-          onClicked: view.selectedDay = modelData.start
-          Column {
-            anchors.centerIn: parent
-            spacing: 1
-            Face {
-              anchors.horizontalCenter: parent.horizontalCenter
-              text: dayCell.modelData.weekday
-              color: dayCell.selected ? Qt.rgba(1, 1, 1, 0.9) : Qt.rgba(1, 1, 1, 0.5)
-              font.pixelSize: 10
-              font.weight: Font.Medium
-            }
-            Rectangle {
-              anchors.horizontalCenter: parent.horizontalCenter
-              width: 22; height: 22; radius: 11
-              color: dayCell.selected ? "#0a84ff" : "transparent"
-              Face {
-                anchors.centerIn: parent
-                text: String(dayCell.modelData.day)
-                color: dayCell.selected ? "white"
-                     : (dayCell.modelData.today ? "#0a84ff" : Qt.rgba(1, 1, 1, 0.86))
-                font.pixelSize: 12
-                font.weight: dayCell.selected ? Font.DemiBold : Font.Medium
-              }
-            }
-          }
-        }
-      }
-    }
-
-    Rectangle {
-      x: 0; y: Layout.home.dividerY
-      width: calendar.width; height: 1
-      color: Qt.rgba(1, 1, 1, 0.11)
-    }
-
-    Flickable {
-      id: eventsFlick
-      x: 0; y: Layout.home.eventsY
-      width: calendar.width
-      height: Math.max(0, calendar.height - Layout.home.eventsY)
-      contentWidth: width
-      contentHeight: eventsCol.height
-      clip: true
-      visible: view.dayEvents.length > 0
-      boundsBehavior: Flickable.StopAtBounds
-
-      Column {
-        id: eventsCol
-        width: eventsFlick.width
-        spacing: 0
-        Repeater {
-          model: view.dayEvents
-          Item {
-            required property var modelData
-            width: eventsCol.width
-            height: Layout.home.eventH
-            Rectangle {
-              x: 0; y: 4
-              width: 3; height: Layout.home.eventBarH; radius: 1.5
-              color: view.tint
-            }
-            Column {
-              x: 12; y: 0
-              width: parent.width - 12
-              spacing: 0
-              Face {
-                width: parent.width
-                text: Calendar.eventTitle(modelData.title)
-                color: "white"
-                font.pixelSize: 13
-                font.weight: Font.DemiBold
-                elide: Text.ElideRight
-                maximumLineCount: 1
-              }
-              Face {
-                width: parent.width
-                text: Calendar.eventWhen(modelData)
-                color: Qt.rgba(1, 1, 1, 0.52)
-                font.pixelSize: 11
-                font.weight: Font.Normal
-                elide: Text.ElideRight
-                maximumLineCount: 1
-              }
-            }
-          }
-        }
-      }
-    }
-
-    Column {
-      visible: view.dayEvents.length === 0
-      x: 0; y: 56
-      width: calendar.width
-      spacing: 6
-      NotchIcon {
-        anchors.horizontalCenter: parent.horizontalCenter
-        width: 20; height: 20; name: "calendar"; color: "white"; opacity: 0.32
-      }
-      Face {
-        anchors.horizontalCenter: parent.horizontalCenter
-        text: view.selectedDay === view.today ? "No events today" : "No events"
-        color: Qt.rgba(1, 1, 1, 0.55)
-        font.pixelSize: 12
-        font.weight: Font.Medium
-      }
-      Face {
-        anchors.horizontalCenter: parent.horizontalCenter
-        text: "Enjoy your free time!"
-        color: Qt.rgba(1, 1, 1, 0.34)
-        font.pixelSize: 11
-        font.weight: Font.Normal
-      }
+    onDismissRequested: function(key) {
+      if (view.island && view.island.calendarSource) view.island.calendarSource.dismiss(key)
     }
   }
 

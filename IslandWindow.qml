@@ -57,6 +57,10 @@ PanelWindow {
   property var model: Hover.initial()
   // The card's page (Pages.js); every open starts on Music unless a summon names one.
   property string page: "music"
+  // The calendar event a page should open directly (activity click or a
+  // focused calendar request); cleared when leaving the calendar page or
+  // closing the card.
+  property var focusEvent: null
   // The chip row and More list, frozen at each commit so nothing moves under
   // the pointer while the card is open (pages plan KTD3).
   property var chips: Pages.chips(win.island ? win.island.pageAvail : ({}), win.island ? win.island.pageLive : ({}))
@@ -106,6 +110,7 @@ PanelWindow {
   onCardShownChanged: {
     if (!win.cardShown) {
       win.page = "music"
+      win.focusEvent = null
       win.chips = Pages.chips(win.island ? win.island.pageAvail : ({}), win.island ? win.island.pageLive : ({}), win.page)
     } else {
       win.zoneCardH = win.geom.card.height
@@ -118,6 +123,7 @@ PanelWindow {
     if (win.cardShown) Qt.callLater(win.commitCard)
   }
   onPageChanged: {
+    if (win.page !== "calendar") win.focusEvent = null
     if (win.island) win.island.refreshOpened()
     if (win.cardShown) Qt.callLater(win.commitCard)
   }
@@ -157,7 +163,8 @@ PanelWindow {
     // its backend goes away; IPC and stale pages fall back to the first
     // available page.
     var frozen = win.chips.chips.indexOf(win.page) >= 0 || win.chips.more.indexOf(win.page) >= 0 ||
-                 win.page === "timer" || win.page === "recording"
+                 win.page === "timer" || win.page === "recording" ||
+                 win.page === "calendar" || win.page === "reminders"
     var page = frozen ? win.page : Pages.reachable(win.page, avail)
     win.chips = Pages.chips(avail, win.island ? win.island.pageLive : ({}), page)
     if (page !== win.page) { win.page = page; return }   // onPageChanged commits again
@@ -451,6 +458,9 @@ PanelWindow {
     if (on === win.fullscreenNow) return
     win.fullscreenNow = on
     win.send(on ? "fullscreenOn" : "fullscreenOff")
+    // The card is not shown to the user under fullscreen; MediaSource's
+    // cardShown and the root's aggregate opened follow real visibility.
+    if (win.island) win.island.refreshOpened()
   }
   Connections {
     target: win.island
@@ -472,14 +482,28 @@ PanelWindow {
   }
 
   // ---- event plumbing ----
-  // A compact click on the pill showing `activity`: media opens Music, other
-  // activities open the default page. A refused click (fullscreen) must not
+  // Calendar and reminder activities route to their own pages; Presentation
+  // maps the media/recording activities. A refused click (fullscreen) must not
   // leave the next open on that page.
+  function activityTarget(activity) {
+    var id = activity && activity.id !== undefined ? String(activity.id) : ""
+    if (id === "calendar") return "calendar"
+    if (id === "reminder") return "reminders"
+    return Presentation.splitTarget(activity)
+  }
+  function focusForPage(page) {
+    if (page !== "calendar" || !win.island || typeof win.island.calendarFocusEvent !== "function") return null
+    return win.island.calendarFocusEvent()
+  }
   function clickOpening(activity) {
-    var target = Presentation.splitTarget(activity)
+    var target = win.activityTarget(activity)
+    win.focusEvent = win.focusForPage(target)
     if (target !== "") win.page = target
     win.send("click")
-    if (target !== "" && !win.cardShown) win.page = "music"
+    if (target !== "" && !win.cardShown) {
+      win.page = "music"
+      win.focusEvent = null
+    }
   }
 
   // Secondary bubble activation (R1): promote it into the primary slot, then
@@ -491,11 +515,15 @@ PanelWindow {
     var id = String(a.id || "")
     if (id === "") return
     win.promoteId = id
-    var target = Presentation.splitTarget(a)
+    var target = win.activityTarget(a)
     if (target !== "") {
+      win.focusEvent = win.focusForPage(target)
       win.page = target
       win.send("click")
-      if (!win.cardShown) win.page = "music"
+      if (!win.cardShown) {
+        win.page = "music"
+        win.focusEvent = null
+      }
     }
   }
 
@@ -532,6 +560,7 @@ PanelWindow {
     // A named page resolves against what exists now (unknown or unavailable
     // names open the first available page); no name keeps the page the card
     // was on.
+    win.focusEvent = null
     if (String(pageId === null || pageId === undefined ? "" : pageId) !== "")
       win.page = Pages.reachable(pageId, win.island ? win.island.pageAvail : ({}))
     win.send("summon")
@@ -553,6 +582,7 @@ PanelWindow {
     s.cardRect = Zone.rect("card", win.geom, null, win.zoneCardH, win.zoneCardW)
     s.mediaTint = win.mediaTop || win.musicOpen ? String(win.mediaTint) : ""
     s.page = win.page
+    s.focusEvent = win.focusEvent && win.focusEvent.id !== undefined ? String(win.focusEvent.id) : ""
     s.chips = win.chips.chips
     s.more = win.chips.more
     s.top = win.layout.top ? win.layout.top.id : ""
@@ -759,6 +789,7 @@ PanelWindow {
           chips: win.chips.chips
           island: win.island
           tint: win.mediaTint
+          focusEvent: win.focusEvent
           onAct: function(id, action, value) { if (win.island) win.island.act(id, action, value) }
           onPageSelected: function(id) { win.page = id }
           onCardClicked: win.send("cardClick")

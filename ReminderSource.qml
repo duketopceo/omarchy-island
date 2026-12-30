@@ -14,6 +14,8 @@ Scope {
   property bool enabled: false
 
   property real now: Date.now()
+  // Pending count derived from the same poll and clock as the activity.
+  readonly property int count: Reminder.pendingCount(src.enabled ? poll.data : null, src.now)
   // Reassigned only when what it shows changes, so an idle tick does not
   // rebuild the Island's activity list.
   property var activity: Reminder.activity(null, Date.now())

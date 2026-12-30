@@ -1,19 +1,21 @@
 // The expanded card's pages: which tabs show and which page a request opens.
 // ES5, no Qt types; node tests load it with require().
 //
-// avail = { messages, shelf, recording }: the page's feature is on and available.
-// Home, Timer and Settings always exist. Home is the wide Boring-style
-// overview (player, calendar, shortcuts) whether or not media is playing.
-// Screen Recording joins the page set only while a recording is active.
+// avail = { messages, shelf, calendar, reminders, recording }: the page's feature
+// is on and available. Home, Calendar, Reminders, Timer and Settings always
+// exist. Home is the wide Boring-style overview (player, calendar, shortcuts)
+// whether or not media is playing. Screen Recording joins the page set only
+// while a recording is active.
 
 var PAGE_IDS = ["music", "messages", "shelf", "settings"]
-// Timer and Screen Recording have their own DynamicNotch surfaces; they are
-// reachable pages but never tab chips in the utility header.
-var EXTRA_IDS = ["timer", "recording"]
+// Timer and Screen Recording have their own DynamicNotch surfaces; Calendar
+// and Reminders are subpages (Home -> Calendar -> Reminders). All are reachable
+// pages but never tab chips in the utility header.
+var EXTRA_IDS = ["timer", "recording", "calendar", "reminders"]
 var CHIP_IDS = PAGE_IDS
-var LABELS = { music: "Home", messages: "Messages", shelf: "Shelf", settings: "Settings", timer: "Timer", recording: "Screen Recording" }
-var ICONS = { music: "home", messages: "messages", shelf: "shelf", settings: "settings", timer: "timer", recording: "record" }
-var ALWAYS = { music: true, settings: true, timer: true }
+var LABELS = { music: "Home", messages: "Messages", shelf: "Shelf", settings: "Settings", timer: "Timer", recording: "Screen Recording", calendar: "Calendar", reminders: "Reminders" }
+var ICONS = { music: "home", messages: "messages", shelf: "shelf", settings: "settings", timer: "timer", recording: "record", calendar: "calendar", reminders: "timer" }
+var ALWAYS = { music: true, settings: true, timer: true, calendar: true, reminders: true }
 
 function exists(id, avail) {
   if (ALWAYS[id] === true) return true

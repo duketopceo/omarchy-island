@@ -9,7 +9,8 @@ import "Motion.js" as Motion
 // - home           -> HomeView (Boring-style wide player, calendar, shortcuts)
 // - timer          -> TimerView (running/paused/finished) or TimerSetupView
 // - screenrecording -> ScreenRecordingView
-// - utility pages  -> Messages / Shelf / Settings with the tab header.
+// - utility pages  -> Messages / Shelf / Settings with the tab header, plus
+//                     the Calendar / Reminders subpages.
 Item {
   id: card
   clip: true
@@ -20,6 +21,7 @@ Item {
   property int layoutH: 0
   property var chips: ["music", "settings"]
   property var island: null
+  property var focusEvent: null
   property color tint: Commons.Color.accent
   property int band: 32
   property int cameraWidth: 186
@@ -61,6 +63,20 @@ Item {
   onVisibleChanged: {
     if (!card.visible) card.gesture = Gesture.cancel(card.gesture)
     else card.gesture = Gesture.initial()
+    if (card.visible) card.refreshReminders()
+  }
+  onPageChanged: {
+    if (card.page === "reminders" && card.previousPage !== "reminders")
+      card.remindersReturnPage = card.previousPage === "calendar" ? "calendar" : "music"
+    card.previousPage = card.page
+    if (card.page === "reminders") card.refreshReminders()
+  }
+  function remindersEnabled() {
+    return !card.island || !card.island.settings || card.island.settings.reminders !== false
+  }
+  function refreshReminders() {
+    if (!card.visible || !remindersPage || remindersPage.busy || !card.remindersEnabled()) return
+    remindersPage.refresh()
   }
 
   // Drag feedback translates the card visually; the window's body geometry is
@@ -99,6 +115,11 @@ Item {
   // A page leaving fades out at once; the incoming page waits for that exit,
   // then fades in while the card's height spring finishes. Two pages never
   // overlap their text at partial opacity.
+  // Where Reminders' Back returns: the Calendar page when opened from there,
+  // otherwise Home. `previousPage` tracks direct page changes (IPC/activity)
+  // as well as Card.open().
+  property string previousPage: "music"
+  property string remindersReturnPage: "music"
   readonly property string currentKey: card.surface + ":" + card.page
   function fadeFor(key) { return Commons.Style.duration(card.currentKey === key ? 150 : 80) }
   function delayFor(key) { return Commons.Style.duration(card.currentKey === key ? 70 : 0) }
@@ -108,17 +129,28 @@ Item {
       case "messages": return messagesPage
       case "shelf": return shelfPage
       case "settings": return settingsPage
+      case "calendar": return calendarPage
+      case "reminders": return remindersPage
       default: return null
     }
   }
+  function remindersRefresh() { return remindersPage.refresh() }
+  function remindersCreate(minutes, message) { return remindersPage.create(minutes, message) }
+  function remindersClearAll() { return remindersPage.clearAll() }
+  function remindersOverlay() { return remindersPage.openOverlay() }
 
   // Utility pages still report their natural list height to the window.
   function countFor(id) {
     var p = card.pageItem(id)
-    return p && p.count ? p.count() : 0
+    if (!p || p.count === undefined) return 0
+    return typeof p.count === "function" ? p.count() : (Number(p.count) || 0)
   }
 
   function heightFor(id, rows) {
+    // Calendar and Reminders are fixed-height card pages (344 px total,
+    // including the shared utility header), matching their authored page
+    // geometry. Other pages measure their content under the generic cap.
+    if (id === "calendar" || id === "reminders") return 344
     var p = card.pageItem(id)
     if (!p) return card.maxHeight
     var content = p.heightFor ? p.heightFor(rows) : 0
@@ -208,6 +240,31 @@ Item {
             font.weight: tab.lit ? Font.DemiBold : Font.Medium
           }
         }
+      }
+    }
+
+    DnButton {
+      id: remindersTab
+      objectName: "calendarRemindersButton"
+      visible: card.page === "calendar" && card.remindersEnabled()
+      anchors.right: settingsTab.left
+      anchors.rightMargin: 4
+      y: card.band + 8
+      width: Math.max(92, remindersTabLabel.implicitWidth + 24)
+      height: card.tabHeight
+      radius: height / 2
+      fillColor: Qt.rgba(1, 1, 1, 0.08)
+      hoverColor: Qt.rgba(1, 1, 1, 0.14)
+      pressColor: Qt.rgba(1, 1, 1, 0.20)
+      onClicked: card.open("reminders")
+
+      Face {
+        id: remindersTabLabel
+        anchors.centerIn: parent
+        text: remindersPage.count > 0 ? "Reminders · " + remindersPage.count : "Reminders"
+        color: "white"
+        font.pixelSize: 11
+        font.weight: Font.Medium
       }
     }
 
@@ -302,7 +359,7 @@ Item {
     notchHeight: card.band
   }
 
-  // ---- utility pages (Messages, Shelf, Settings) ----
+  // ---- utility pages (Messages, Shelf, Settings, Calendar, Reminders) ----
   Item {
     id: pageArea
     visible: card.utilitySurface
@@ -354,6 +411,41 @@ Item {
       }
       island: card.island
       onContentHeightChanged: card.contentHeightChanged()
+    }
+    CalendarPage {
+      id: calendarPage
+      anchors.fill: parent
+      opacity: card.currentKey === "utility:calendar" ? 1 : 0
+      visible: opacity > 0.01
+      Behavior on opacity {
+        SequentialAnimation {
+          PauseAnimation { duration: card.delayFor("utility:calendar") }
+          NumberAnimation { duration: card.fadeFor("utility:calendar"); easing.type: Easing.OutCubic }
+        }
+      }
+      island: card.island
+      focusEvent: card.focusEvent
+      onBackRequested: card.open("music")
+    }
+    RemindersPage {
+      id: remindersPage
+      anchors.fill: parent
+      opacity: card.currentKey === "utility:reminders" ? 1 : 0
+      visible: opacity > 0.01
+      Behavior on opacity {
+        SequentialAnimation {
+          PauseAnimation { duration: card.delayFor("utility:reminders") }
+          NumberAnimation { duration: card.fadeFor("utility:reminders"); easing.type: Easing.OutCubic }
+        }
+      }
+      island: card.island
+      autoRefresh: false
+      onBackRequested: card.open(card.remindersReturnPage)
+      onChanged: {
+        if (card.island && typeof card.island.reminderRefresh === "function") card.island.reminderRefresh()
+        if (card.island && typeof card.island.setReminderCount === "function") card.island.setReminderCount(remindersPage.count)
+      }
+      onCountChanged: if (card.island && typeof card.island.setReminderCount === "function") card.island.setReminderCount(remindersPage.count)
     }
   }
 }

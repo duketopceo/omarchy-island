@@ -20,7 +20,8 @@ import "Audio.js" as Audio
 // activities, card and alerts), watches fullscreen state, and owns the single
 // "island" IPC target. The notch is anchored at the true screen center, flush
 // with the top edge, so it sits on the camera cutout. The expanded card keeps
-// only Music, Blip Messages (when enabled), Shelf and Settings.
+// Home (media controls, opt-in lyrics, calendar column, shortcuts), Blip
+// Messages, Shelf, Settings, plus the Calendar and Reminders subpages.
 Item {
   id: root
 
@@ -122,6 +123,7 @@ Item {
     id: media
     enabled: root.settings.media === true
     webArt: root.settings.webArt === true
+    lyricsEnabled: root.settings.lyrics === true
     cardShown: root.opened
   }
 
@@ -148,12 +150,31 @@ Item {
   CalendarSource {
     id: calendar
     enabled: root.settings.calendar === true
+    weekStart: Number(root.settings.weekStart) === 0 ? 0 : 1
+    onDismissRequested: function(key) {
+      root.alertModel = Alert.dismiss(root.alertModel, String(key), Date.now())
+    }
   }
 
-  // Pending omarchy-reminder countdown; read-only.
+  // Pending omarchy-reminder countdown and count; read-only source. The
+  // Reminders entries mirror source count and page refreshes from the same CLI.
   ReminderSource {
     id: reminder
     enabled: root.settings.reminders === true && root.tools["omarchy-reminder"] === true
+  }
+  Connections {
+    target: reminder
+    function onCountChanged() { root.setReminderCount(reminder.count) }
+  }
+  property int reminderCount: 0
+  function setReminderCount(n) {
+    var v = Math.max(0, Math.min(999, Math.round(Number(n) || 0)))
+    if (v !== root.reminderCount) root.reminderCount = v
+    return root.reminderCount
+  }
+  function reminderRefresh() {
+    reminder.refresh()
+    return reminder.enabled ? "ok" : "off"
   }
 
   // ---- indicators: mic and camera in use ----
@@ -171,11 +192,21 @@ Item {
   readonly property bool micInUse: privacy.micInUse
   readonly property bool cameraInUse: privacy.cameraInUse
 
-  // ---- file shelf: files dropped on the pill, in memory only ----
+  // ---- file shelf: files dropped on the pill, persisted by bin/island-shelf ----
   ShelfSource {
     id: shelf
     enabled: root.settings.shelf === true
+    persistEnabled: root.settings.shelfPersist === true
+    reverseOrder: root.settings.shelfReverse === true
   }
+  readonly property var mediaSource: media
+  readonly property var calendarSource: calendar
+  readonly property var reminderSource: reminder
+  readonly property var shelfSource: shelf
+  readonly property bool shelfBusy: shelf.busy
+  readonly property bool shelfLoading: shelf.loading
+  readonly property bool shelfLoaded: shelf.loaded
+  readonly property string shelfError: shelf.error
   function shelfDrop(urls) {
     if (!shelf.enabled) return "off"
     var r = shelf.drop(urls)
@@ -184,10 +215,17 @@ Item {
     return r.accepted > 0 ? "ok" : "files-only"
   }
   readonly property var shelfRows: shelf.rows
-  function shelfOpen(path) { shelf.open(path) }
-  function shelfShow(path) { shelf.showInFolder(path) }
-  function shelfCopy(path) { shelf.copyPath(path) }
-  function shelfRemove(path) { shelf.remove(path) }
+  function shelfOpen(path) { return shelf.open(path) }
+  function shelfOpenMany(paths) { return shelf.openMany(paths) }
+  function shelfShow(path) { return shelf.showInFolder(path) }
+  function shelfCopy(path) { return shelf.copyPath(path) }
+  function shelfCopyPaths(paths) { return shelf.copyPaths(paths) }
+  function shelfRemove(path) { return shelf.remove(path) }
+  function shelfRemoveMany(paths) { return shelf.removeMany(paths) }
+  function shelfClear() { return shelf.clearAll() }
+  function shelfReload() { return shelf.reload() }
+  function shelfRefresh() { return shelf.refresh() }
+  function shelfPathsInRows(rows) { return shelf.pathsInRows(rows) }
 
   // ---- transient alerts ----
   property var alertModel: Alert.initial()
@@ -250,10 +288,21 @@ Item {
     backlight: root.power.backlights && root.power.backlights.length > 0 ? String(root.power.backlights[0]) : ""
   }
 
-  // ---- pages: Home, Blip Messages, Shelf and Settings ----
+  // ---- pages: Home, Blip Messages, Shelf, Settings and calendar subpages ----
   readonly property bool calendarOn: root.settings.calendar === true
   // Home's calendar column reads the same poll as the timed alert.
   readonly property var calendarEvents: root.calendarOn ? calendar.events : []
+  // The next calendar event in the current source window, used to focus the
+  // Calendar page when its activity opens it.
+  function calendarFocusEvent() {
+    var a = calendar.activity
+    if (!a || a.active !== true || !a.key) return null
+    var list = calendar.events || []
+    for (var i = 0; i < list.length; i++) {
+      if (list[i] && list[i].id === a.key) return list[i]
+    }
+    return null
+  }
 
   // Home header battery, from the real sysfs reading. Hidden until seen.
   readonly property bool batteryKnown: charging.live && charging.known
@@ -440,6 +489,8 @@ Item {
     music: root.settings.media === true,
     messages: root.settings.messages === true && root.messages.ok,
     shelf: root.settings.shelf === true,
+    calendar: root.settings.calendar === true,
+    reminders: root.settings.reminders === true,
     recording: root.recordingActive
   })
   readonly property var pageLive: ({
@@ -447,7 +498,17 @@ Item {
     shelf: shelf.live
   })
 
-  onOpenedChanged: { reminder.refresh(); dnd.refresh() }
+  onOpenedChanged: {
+    reminder.refresh()
+    dnd.refresh()
+    if (root.opened) {
+      if (shelf.enabled) shelf.refresh()
+      if (calendar.enabled) calendar.refresh()
+    } else {
+      // Browsed weeks are card-local; never leak them into the activity.
+      calendar.reset()
+    }
+  }
 
   // Every source's activity in one list; Activity.js lays it out per window.
   readonly property var activities: [hud.activity, root.recordingActivity(), media.activity,
@@ -462,12 +523,20 @@ Item {
     // Actions reconcile DND against the authoritative notification service.
     if (root.tools["omarchy-shell"] === true) dnd.refresh()
     if (id === "media") {
-      if (action === "toggle") { media.toggle(); return "ok" }
-      if (action === "next") { media.next(); return "ok" }
-      if (action === "previous") { media.previous(); return "ok" }
-      if (action === "seek") { media.seek(Number(value)); return "ok" }
+      if (action === "toggle" || action === "next" || action === "previous" ||
+          action === "seek" || action === "shuffle" || action === "loop" || action === "rate") {
+        media.act(action, value)
+        return "ok"
+      }
     }
-    if (id === "calendar" && action === "join") { calendar.join(); return "ok" }
+    if (id === "calendar" && action === "join") {
+      var target = typeof value === "string" && value !== "" ? value : undefined
+      return calendar.join(target) === "invalid" ? "invalid" : "ok"
+    }
+    if (id === "calendar" && action === "dismiss") {
+      if (typeof value !== "string" || value === "") return "invalid"
+      return calendar.dismiss(value)
+    }
     if (id === "timer") {
       if (action === "toggle") return root.timerToggle()
       if (action === "stop") return root.timerStop()
@@ -553,7 +622,7 @@ Item {
     var pages = []
     var list = windows.instances
     for (var i = 0; i < list.length; i++) {
-      if (!list[i].cardShown || list[i].destroying) continue
+      if (!list[i].cardShown || list[i].destroying || list[i].fullscreenNow) continue
       any = true
       if (pages.indexOf(list[i].page) < 0) pages.push(list[i].page)
     }
@@ -639,7 +708,14 @@ Item {
       s.recording = { active: root.recordingActive, since: root.recordingState.since }
       s.audio = { default: root.audioDefault, sinks: root.audioSinks }
       s.battery = { known: root.batteryKnown, percent: root.batteryPercent, status: root.batteryStatus }
-      s.calendar = { events: root.calendarEvents.length }
+      s.calendar = { events: root.calendarEvents.length, weekStart: calendar.weekStart,
+                     weekOffset: calendar.weekOffset, loading: calendar.loading,
+                     error: calendar.error }
+      s.reminder = { count: root.reminderCount, activity: reminder.activity ? reminder.activity.active === true : false }
+      s.shelf = { rows: root.shelfRows.length, busy: root.shelfBusy, loading: root.shelfLoading,
+                  loaded: root.shelfLoaded, error: root.shelfError,
+                  persist: root.settings.shelfPersist === true,
+                  reverse: root.settings.shelfReverse === true }
       s.dnd = { on: root.dndOn, known: root.dndKnown, reason: root.dndReason }
       s.alertQueue = root.alertModel && root.alertModel.items ? root.alertModel.items.length : 0
       s.alertDismissed = root.alertModel && root.alertModel.dismissed ? Object.keys(root.alertModel.dismissed).length : 0
