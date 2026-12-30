@@ -1,0 +1,444 @@
+#!/usr/bin/env python3
+"""Island VPN helper: read Tailscale and NordVPN state and run their CLIs.
+
+Prints one JSON object to stdout. Discovery uses the installed CLIs on PATH
+(or explicit --tailscale/--nordvpn paths for tests). Connect and disconnect
+invoke the provider CLI with fixed argv, without sudo, pkexec, doas, a shell,
+or a password prompt. Exit status is parsed and status is re-read afterwards.
+
+Usage:
+  island-vpn [--tailscale PATH] [--nordvpn PATH] status
+  island-vpn [--tailscale PATH] [--nordvpn PATH] connect <provider>
+  island-vpn [--tailscale PATH] [--nordvpn PATH] disconnect <provider>
+
+Status output:
+  {"providers": [{"id", "name", "state", "server"}],
+   "errors": [{"provider", "code", "message"}]}
+
+Action output:
+  {"action", "provider", "ok", "code", "error", "providers", "errors"}
+
+A provider appears in "providers" only when its CLI is installed, configured,
+and returned a readable state. Installed but unconfigured providers (not
+logged in, needs login, no node key) are omitted silently. Installed providers
+with a permission, daemon, timeout, or parse failure are omitted and reported
+in "errors". No connection duration is emitted or inferred.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+
+READ_TIMEOUT_SECONDS = 5
+ACTION_TIMEOUT_SECONDS = 30
+MAX_MESSAGE = 300
+MAX_SERVER = 120
+
+PROVIDERS = ("tailscale", "nordvpn")
+NAMES = {"tailscale": "Tailscale", "nordvpn": "NordVPN"}
+ACTION_ARGS = {
+    ("tailscale", "connect"): ("up",),
+    ("tailscale", "disconnect"): ("down",),
+    ("nordvpn", "connect"): ("connect",),
+    ("nordvpn", "disconnect"): ("disconnect",),
+}
+
+TAILSCALE_STATES = {
+    "Running": "connected",
+    "Stopped": "disconnected",
+    "Starting": "connecting",
+}
+TAILSCALE_UNCONFIGURED = {"NeedsLogin", "NeedsMachineAuth", "NoState"}
+NORDVPN_STATES = {
+    "connected": "connected",
+    "disconnected": "disconnected",
+    "connecting": "connecting",
+    "disconnecting": "disconnecting",
+}
+SERVER_FIELDS = ("hostname", "current server", "server")
+
+ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+FIELD_RE = re.compile(r"^\s*([A-Za-z][A-Za-z0-9 /_-]*?)\s*:\s*(.*?)\s*$")
+PERMISSION_RE = re.compile(
+    r"permission denied|access denied|not permitted|must be root|"
+    r"not authorized|unauthorized|grant necessary permissions|"
+    r"set --operator|nordvpn group|usermod.*nordvpn",
+    re.IGNORECASE,
+)
+UNAVAILABLE_RE = re.compile(
+    r"cannot reach system daemon|failed to connect to local tailscaled|"
+    r"daemon (?:is )?not running|connection refused|no such file or directory",
+    re.IGNORECASE,
+)
+AUTH_RE = re.compile(
+    r"not logged in|logged out|login required|please log in|needs login",
+    re.IGNORECASE,
+)
+
+_ACTIVE_PROCESS = None
+
+
+def clean_message(text, limit=MAX_MESSAGE):
+    """One line of plain text for an error field, with control codes removed."""
+    text = ANSI_RE.sub("", text or "").replace("\r", "\n")
+    lines = []
+    for line in text.splitlines():
+        line = " ".join(line.split())
+        if line:
+            lines.append(line)
+    message = " ".join(lines)
+    if len(message) > limit:
+        message = message[: limit - 3].rstrip() + "..."
+    return message
+
+
+def clean_server(value):
+    if not isinstance(value, str):
+        return ""
+    value = ANSI_RE.sub("", value)
+    value = " ".join(value.split())
+    if len(value) > MAX_SERVER:
+        value = value[:MAX_SERVER]
+    return value
+
+
+def classify_error(text):
+    if PERMISSION_RE.search(text):
+        return "permission"
+    if UNAVAILABLE_RE.search(text):
+        return "unavailable"
+    if AUTH_RE.search(text):
+        return "auth"
+    return "failed"
+
+
+def malformed(provider, message):
+    return {"provider": provider, "code": "malformed", "message": message}
+
+
+def _kill(proc):
+    if proc is None or proc.poll() is not None:
+        return
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except OSError:
+        try:
+            proc.kill()
+        except OSError:
+            pass
+
+
+def _on_signal(signum, _frame):
+    _kill(_ACTIVE_PROCESS)
+    raise SystemExit(128 + signum)
+
+
+def run_cli(argv, timeout):
+    """Run argv exactly (no shell) with closed stdin and a bounded timeout."""
+    global _ACTIVE_PROCESS
+    try:
+        proc = subprocess.Popen(
+            argv,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            start_new_session=True,
+        )
+    except OSError as exc:
+        return {
+            "argv": argv,
+            "code": -1,
+            "stdout": "",
+            "stderr": str(exc),
+            "timed_out": False,
+            "os_error": True,
+        }
+    _ACTIVE_PROCESS = proc
+    try:
+        try:
+            stdout, stderr = proc.communicate(timeout=timeout)
+            return {
+                "argv": argv,
+                "code": proc.returncode,
+                "stdout": stdout or "",
+                "stderr": stderr or "",
+                "timed_out": False,
+                "os_error": False,
+            }
+        except subprocess.TimeoutExpired:
+            _kill(proc)
+            stdout, stderr = proc.communicate()
+            return {
+                "argv": argv,
+                "code": -1,
+                "stdout": stdout or "",
+                "stderr": stderr or "",
+                "timed_out": True,
+                "os_error": False,
+            }
+    finally:
+        _ACTIVE_PROCESS = None
+
+
+def error_info(run, fallback):
+    name = os.path.basename(run["argv"][0]) if run["argv"] else "command"
+    if run["timed_out"]:
+        return "timeout", f"{name} timed out"
+    text = run["stderr"] if str(run["stderr"]).strip() else run["stdout"]
+    message = clean_message(text) or fallback
+    return classify_error(message), message
+
+
+def _have_node_key(data, self_obj):
+    value = data.get("HaveNodeKey")
+    if isinstance(value, bool):
+        return value
+    return bool(self_obj.get("ID") or self_obj.get("PublicKey"))
+
+
+def _tailscale_server(self_obj):
+    host = clean_server(self_obj.get("HostName"))
+    if host:
+        return host
+    dns = clean_server(self_obj.get("DNSName"))
+    if dns:
+        return dns.split(".")[0]
+    return ""
+
+
+def read_tailscale(cmd):
+    if not cmd:
+        return None, None
+    run = run_cli([cmd, "status", "--json"], READ_TIMEOUT_SECONDS)
+    if run["timed_out"]:
+        code, message = error_info(run, "tailscale status timed out")
+        return None, {"provider": "tailscale", "code": code, "message": message}
+    if run["os_error"]:
+        code, message = error_info(run, "tailscale could not run")
+        if code == "failed":
+            code = "unavailable"
+        return None, {"provider": "tailscale", "code": code, "message": message}
+    if run["code"] != 0:
+        code, message = error_info(run, f"tailscale status exited {run['code']}")
+        if code == "auth":
+            return None, None
+        return None, {"provider": "tailscale", "code": code, "message": message}
+
+    text = ANSI_RE.sub("", run["stdout"])
+    try:
+        data = json.loads(text)
+    except (TypeError, ValueError):
+        return None, malformed("tailscale", "Tailscale status was not readable JSON")
+    if not isinstance(data, dict):
+        return None, malformed("tailscale", "Tailscale status was not a JSON object")
+    backend = data.get("BackendState")
+    if not isinstance(backend, str) or not backend.strip():
+        return None, malformed("tailscale", "Tailscale status did not report a state")
+    backend = backend.strip()
+    self_obj = data.get("Self") if isinstance(data.get("Self"), dict) else {}
+    server = _tailscale_server(self_obj)
+
+    if backend in TAILSCALE_UNCONFIGURED:
+        return None, None
+    state = TAILSCALE_STATES.get(backend)
+    if state is None:
+        return None, malformed(
+            "tailscale",
+            "Tailscale reported an unsupported state: " + clean_message(backend, 40),
+        )
+    if backend != "Running" and not _have_node_key(data, self_obj):
+        # Stopped or starting without a node key is not a configured node.
+        return None, None
+    return {
+        "id": "tailscale",
+        "name": NAMES["tailscale"],
+        "state": state,
+        "server": server,
+    }, None
+
+
+def _fields(text):
+    fields = {}
+    for line in ANSI_RE.sub("", text or "").splitlines():
+        match = FIELD_RE.match(line)
+        if not match:
+            continue
+        key = " ".join(match.group(1).lower().split())
+        if key and key not in fields:
+            fields[key] = match.group(2)
+    return fields
+
+
+def _nordvpn_server(fields):
+    for key in SERVER_FIELDS:
+        value = clean_server(fields.get(key, ""))
+        if value:
+            return value
+    return ""
+
+
+def read_nordvpn(cmd):
+    if not cmd:
+        return None, None
+    run = run_cli([cmd, "status"], READ_TIMEOUT_SECONDS)
+    combined = ANSI_RE.sub("", (run["stderr"] or "") + "\n" + (run["stdout"] or ""))
+    if run["os_error"] or run["timed_out"] or run["code"] != 0:
+        code, message = error_info(run, f"nordvpn status exited {run['code']}")
+        if run["os_error"] and code == "failed":
+            code = "unavailable"
+        if code == "auth":
+            return None, None
+        return None, {"provider": "nordvpn", "code": code, "message": message}
+
+    fields = _fields(run["stdout"])
+    status = fields.get("status", "").strip()
+    if not status:
+        message = clean_message(combined)
+        code = classify_error(message)
+        if code == "auth":
+            return None, None
+        if code in ("permission", "unavailable"):
+            return None, {
+                "provider": "nordvpn",
+                "code": code,
+                "message": message or "NordVPN is unavailable",
+            }
+        return None, malformed("nordvpn", "NordVPN status did not report a state")
+    state = NORDVPN_STATES.get(status.lower())
+    if not state:
+        return None, malformed(
+            "nordvpn",
+            "NordVPN reported an unsupported state: " + clean_message(status, 40),
+        )
+    return {
+        "id": "nordvpn",
+        "name": NAMES["nordvpn"],
+        "state": state,
+        "server": _nordvpn_server(fields),
+    }, None
+
+
+def read_all(commands):
+    providers = []
+    errors = []
+    for provider in PROVIDERS:
+        reader = read_tailscale if provider == "tailscale" else read_nordvpn
+        row, error = reader(commands.get(provider, ""))
+        if row is not None:
+            providers.append(row)
+        if error is not None:
+            errors.append(error)
+    return {"providers": providers, "errors": errors}
+
+
+def execute_action(commands, provider, action):
+    before = read_all(commands)
+    row = next((item for item in before["providers"] if item["id"] == provider), None)
+    if row is None:
+        error = next(
+            (item for item in before["errors"] if item["provider"] == provider), None
+        )
+        return {
+            "action": action,
+            "provider": provider,
+            "ok": False,
+            "code": error["code"] if error else "unavailable",
+            "error": error["message"] if error else f"{NAMES[provider]} is not available",
+            "providers": before["providers"],
+            "errors": before["errors"],
+        }
+
+    state = row["state"]
+    allowed = (action == "connect" and state == "disconnected") or (
+        action == "disconnect" and state == "connected"
+    )
+    if not allowed:
+        if state in ("connecting", "disconnecting"):
+            message = f"{NAMES[provider]} is busy"
+        elif action == "connect":
+            message = f"{NAMES[provider]} is already connected"
+        else:
+            message = f"{NAMES[provider]} is not connected"
+        return {
+            "action": action,
+            "provider": provider,
+            "ok": False,
+            "code": "state",
+            "error": message,
+            "providers": before["providers"],
+            "errors": before["errors"],
+        }
+
+    argv = [commands[provider]] + list(ACTION_ARGS[(provider, action)])
+    run = run_cli(argv, ACTION_TIMEOUT_SECONDS)
+    ok = (not run["timed_out"]) and (not run["os_error"]) and run["code"] == 0
+    code = ""
+    error = ""
+    if not ok:
+        code, error = error_info(run, f"{provider} {action} exited {run['code']}")
+        if run["os_error"] and code == "failed":
+            code = "unavailable"
+
+    # Always re-read rather than assuming the action changed the state.
+    after = read_all(commands)
+    return {
+        "action": action,
+        "provider": provider,
+        "ok": ok,
+        "code": code,
+        "error": error,
+        "providers": after["providers"],
+        "errors": after["errors"],
+    }
+
+
+def resolve_commands(args):
+    commands = {}
+    for provider, override in (("tailscale", args.tailscale), ("nordvpn", args.nordvpn)):
+        if override is not None:
+            commands[provider] = shutil.which(override) or ""
+        else:
+            commands[provider] = shutil.which(provider) or ""
+    return commands
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="island-vpn")
+    parser.add_argument("--tailscale", default=None, help="tailscale executable path")
+    parser.add_argument("--nordvpn", default=None, help="nordvpn executable path")
+    subparsers = parser.add_subparsers(dest="command")
+    subparsers.add_parser("status")
+    for name in ("connect", "disconnect"):
+        sub = subparsers.add_parser(name)
+        sub.add_argument("provider", choices=PROVIDERS)
+    args = parser.parse_args(argv)
+
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(sig, _on_signal)
+
+    commands = resolve_commands(args)
+    command = args.command or "status"
+    if command == "status":
+        output = read_all(commands)
+        sys.stdout.write(
+            json.dumps(output, ensure_ascii=True, separators=(",", ":")) + "\n"
+        )
+        return 0
+
+    output = execute_action(commands, args.provider, command)
+    sys.stdout.write(
+        json.dumps(output, ensure_ascii=True, separators=(",", ":")) + "\n"
+    )
+    return 0 if output["ok"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
