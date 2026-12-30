@@ -744,13 +744,18 @@ PanelWindow {
                                                         : Tokens.radius(height)
         readonly property real bottomR: win.geom.hasCutout ? closedBottom + (targetBottom - closedBottom) * open
                                                            : Tokens.radius(height)
+        // Compact keeps the Boring shoulder shape; an open morph blends it
+        // out so the full-width rounded card's padding meets the real edge.
+        // Page resizes while already open stay full-width instead of pinching.
+        readonly property real shoulder: !win.geom.hasCutout ? 0
+          : (win.slot === "card" ? (win.spring.preset.name === "open" ? 1 - open : 0) : 1)
 
         // The outline: Boring Notch's NotchShape on pure black in every state.
         // On a notched screen the flat top edge sits flush on the camera
         // cutout and the body is the same black, so it merges into the notch.
         Shape {
           id: outline
-          readonly property var g: Outline.build(body.width, body.height, body.topR, body.bottomR)
+          readonly property var g: Outline.build(body.width, body.height, body.topR, body.bottomR, body.shoulder)
           readonly property string fillPath: Outline.svg(outline.g.fill)
           x: 0
           y: 0

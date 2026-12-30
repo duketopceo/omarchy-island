@@ -1,15 +1,18 @@
-// Path builder for the Island's one morphing body (Boring Notch's NotchShape).
+// Path builder for the Island's one morphing body (Boring Notch's NotchShape
+// for the compact notch, a full-width rounded card for open surfaces).
 // ES5, no Qt types.
 //
-// build(width, height, topR, bottomR) returns the body outline as plain
-// segments in a frame whose origin is the top-left of the body (x = 0 is the
-// left end of the flat top edge, flush with the screen edge):
-//   - flat top edge the full width at y = 0
-//   - a rounded shoulder of radius `topR` at each top corner, curving into the
-//     body sides inset by topR
+// build(width, height, topR, bottomR, shoulder) returns the body outline as
+// plain segments in a frame whose origin is the top-left of the body:
+//   - shoulder = 1: flat top edge the full width at y = 0, with a rounded
+//     shoulder of radius `topR` curving into sides inset by topR (compact)
+//   - shoulder = 0: a standard rounded rectangle whose sides are flush with
+//     x = 0 and x = width (expanded)
+//   - values between blend the two so open/close morphs without a jump
 //   - rounded bottom corners of radius `bottomR`, flat bottom at y = height
 // Closed radii from Boring Notch: top 6 / bottom 14; open: top 19 / bottom 24.
-// On a screen with no cutout topR = bottomR = radius, a plain rounded rect.
+// On a screen with no cutout the caller passes shoulder = 0, so the body is a
+// plain rounded rect with topR = bottomR = radius.
 // Quadratic corners are written as equivalent cubic segments so PathSvg
 // draws them: {t:"M",x,y} {t:"L",x,y} {t:"C",c1x,c1y,c2x,c2y,x,y} {t:"Z"}.
 
@@ -33,23 +36,28 @@ function _q(x0, y0, x1, y1, x2, y2) {
             x2 + 2 / 3 * (x1 - x2), y2 + 2 / 3 * (y1 - y2), x2, y2)
 }
 
-function build(width, height, topR, bottomR) {
+function build(width, height, topR, bottomR, shoulder) {
   var w = _n(width), h = _n(height)
   var tr = Math.min(_n(topR), w / 2, h)
   var br = Math.min(_n(bottomR), w / 2, h - tr)
+  var raw = shoulder === undefined ? 1 : Number(shoulder)
+  var s = isFinite(raw) ? Math.max(0, Math.min(1, raw)) : 1
+  var topEdge = tr * (1 - s)
+  var side = tr * s
   var fill = [
-    _m(0, 0),
-    _l(w, 0),
-    _q(w, 0, w - tr, 0, w - tr, tr),
-    _l(w - tr, h - br),
-    _q(w - tr, h, w - tr, h, w - tr - br, h),
-    _l(tr + br, h),
-    _q(tr, h, tr, h, tr, h - br),
-    _l(tr, tr),
-    _q(tr, tr, tr, 0, 0, 0),
+    _m(topEdge, 0),
+    _l(w - topEdge, 0),
+    _q(w - topEdge, 0, w - side, 0, w - side, tr),
+    _l(w - side, h - br),
+    _q(w - side, h - br, w - side, h, w - side - br, h),
+    _l(side + br, h),
+    _q(side + br, h, side, h, side, h - br),
+    _l(side, tr),
+    _q(side, tr, side, 0, topEdge, 0),
     { t: "Z" }
   ]
-  return { width: w, height: h, topR: tr, bottomR: br, radius: Math.max(tr, br), inset: 0, fill: fill, rim: fill }
+  return { width: w, height: h, topR: tr, bottomR: br, radius: Math.max(tr, br),
+           inset: side, shoulder: s, fill: fill, rim: fill }
 }
 
 function _num(v) { return String(Math.round(v * 1000) / 1000) }

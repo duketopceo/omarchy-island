@@ -57,9 +57,11 @@ the capsule floor.
 - One black body from `Shape.js`, drawn as a filled outline.
 - Compact: flat top, upper shoulders inset, rounded lower corners. The
   physical cutout merges into the black top.
-- Expanded: rounded card. `IslandWindow.qml` passes the body's live top and
-  bottom corner radii into `Card.qml`; Home's output picker uses the same radii
-  so its overlay matches the containing card during a resize.
+- Expanded: full-width rounded card. The shoulder blends out as the open
+  progress reaches 1, so the card's 24 px content padding meets the real body
+  edge. `IslandWindow.qml` passes the body's live top and bottom corner radii
+  into `Card.qml`; Home's output picker uses the same radii so its overlay
+  matches the containing card during a resize.
 - Home is full-bleed under the inert camera band. Utility pages draw their
   header below the same band.
 - Alerts and cards replace the same body rather than stacking a second window.
