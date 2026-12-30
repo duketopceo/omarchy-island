@@ -2,6 +2,8 @@ import QtQuick 6.11
 import qs.Commons as Commons
 import "Pages.js" as Pages
 import "Layout.js" as Layout
+import "Gesture.js" as Gesture
+import "Motion.js" as Motion
 
 // The expanded card, routed by surface:
 // - home           -> HomeView (Boring-style wide player, calendar, shortcuts)
@@ -26,12 +28,56 @@ Item {
   property int maxHeight: 420
   property int maxRows: 0
   property var mediaActivity: null
+  property int animationScale: 100
+  property var gesture: Gesture.initial()
+
+  readonly property var gestureFeedback: Gesture.feedback(card.gesture, card.animationScale)
+  readonly property int gestureReturnMs: Motion.scaledMs(140, card.animationScale)
 
   signal pageSelected(string id)
+  signal contentHeightChanged()
   signal cardClicked()
   signal holdStart()
   signal holdEnd()
   signal act(string id, string action, real value)
+  signal dismissRequested()
+
+  function gestureOptions() {
+    var media = card.page === "music" && card.mediaActivity !== null
+    return {
+      cardShown: true,
+      mediaSurface: media,
+      canGoPrevious: media && card.mediaActivity.canGoPrevious === true,
+      canGoNext: media && card.mediaActivity.canGoNext === true
+    }
+  }
+  // Measure gestures in window coordinates. The drag feedback translates the
+  // card itself, so local mouse coordinates shrink toward the pointer while a
+  // drag is active; mapping to the scene removes that feedback from the delta.
+  function gesturePoint(mouse) {
+    return card.mapToItem(null, mouse.x, mouse.y)
+  }
+
+  onVisibleChanged: {
+    if (!card.visible) card.gesture = Gesture.cancel(card.gesture)
+    else card.gesture = Gesture.initial()
+  }
+
+  // Drag feedback translates the card visually; the window's body geometry is
+  // never read from the gesture, and the return is scaled by animationScale.
+  transform: Translate {
+    id: gestureShift
+    x: card.gestureFeedback.x
+    y: card.gestureFeedback.y
+    Behavior on x {
+      enabled: !card.gesture.active
+      NumberAnimation { duration: card.gestureReturnMs; easing.type: Easing.OutCubic }
+    }
+    Behavior on y {
+      enabled: !card.gesture.active
+      NumberAnimation { duration: card.gestureReturnMs; easing.type: Easing.OutCubic }
+    }
+  }
 
   readonly property int headerH: (card.band > 0 ? card.band : 32) + 40
   readonly property int headerX: Layout.utility.pad
@@ -86,6 +132,41 @@ Item {
   }
 
   TapHandler { onTapped: card.cardClicked() }
+
+  // Background gesture layer: behind every surface, control, slider and
+  // scroll area, so those claim their drags first. Only a press that lands on
+  // card background reaches this MouseArea.
+  Item {
+    id: gestureLayer
+    anchors.fill: parent
+    z: 0
+
+    MouseArea {
+      id: gestureArea
+      anchors.fill: parent
+      acceptedButtons: Qt.LeftButton
+      hoverEnabled: false
+      onPressed: function(mouse) {
+        var p = card.gesturePoint(mouse)
+        card.gesture = Gesture.start(p.x, p.y, { claimed: false })
+      }
+      onPositionChanged: function(mouse) {
+        if (!pressed) return
+        var p = card.gesturePoint(mouse)
+        card.gesture = Gesture.move(card.gesture, p.x, p.y, {})
+      }
+      onReleased: function(mouse) {
+        if (!card.gesture.active) return
+        var p = card.gesturePoint(mouse)
+        var r = Gesture.finish(card.gesture, p.x, p.y, card.gestureOptions())
+        card.gesture = r.state
+        if (r.action === "dismiss") card.dismissRequested()
+        else if (r.action === "next" || r.action === "previous") card.act("media", r.action, 0)
+        else if (card.gesture.axis === "" && r.reason === "below-threshold") card.cardClicked()
+      }
+      onCanceled: card.gesture = Gesture.cancel(card.gesture)
+    }
+  }
 
   // ---- utility header (hidden on DynamicNotch surfaces) ----
   Item {
@@ -272,6 +353,7 @@ Item {
         }
       }
       island: card.island
+      onContentHeightChanged: card.contentHeightChanged()
     }
   }
 }

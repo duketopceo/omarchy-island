@@ -1,9 +1,14 @@
 // Pure transient-alert logic for the Island. ES5, no Qt types.
 //
-// At most one alert is current; a newer push replaces it. Each Island window
-// asks gate() whether to show the current alert: an alert that arrives while
-// the window is blocked (for example a fullscreen window) is remembered as
-// blocked and never shows on that window later. Callers pass `now` (ms epoch).
+// Alerts form a queue over event identity. Every pushed alert gets a
+// monotonically increasing id and is scheduled after the alerts already
+// queued, so simultaneous transient alerts are presented one at a time
+// without dropping a newer one. Dismissal (and DND suppression) is stored as
+// an event key in `dismissed`, so a later re-read of the same event cannot
+// reopen it. Each Island window asks gate() whether to show the alert current
+// at `now`: an alert that arrives while the window is blocked (for example a
+// fullscreen window) is remembered as blocked and never shows on that window
+// later. Persistent activities live in Activity.js, not here.
 
 var ALERT_MS = 3000
 
@@ -20,32 +25,129 @@ var GLYPHS = {
 }
 
 function initial() {
-  return { current: null, seq: 0 }
+  return { seq: 0, items: [], dismissed: {} }
 }
 
-function push(model, alert, now) {
-  var id = model.seq + 1
-  return {
-    seq: id,
-    current: {
-      id: id, kind: alert.kind, title: alert.title, detail: alert.detail,
-      glyph: alert.glyph,
-      level: typeof alert.level === "number" ? alert.level : null,
-      at: now, until: now + ALERT_MS
+function _dismissedCopy(model) {
+  var out = {}
+  var src = model && model.dismissed && typeof model.dismissed === "object" ? model.dismissed : {}
+  for (var k in src) if (Object.prototype.hasOwnProperty.call(src, k)) out[k] = true
+  return out
+}
+
+function isDismissed(model, key) {
+  return !!(model && model.dismissed && key && model.dismissed[key] === true)
+}
+
+// `opts`: { key, dnd, automatic }. `alert.key` or opts.key is the event
+// identity. `automatic` defaults true; DND suppresses automatic transient
+// alerts and consumes their event key so clearing DND cannot replay them.
+// Non-automatic alerts (for example an explicit preview) are not suppressed.
+function push(model, alert, now, opts) {
+  var o = opts || {}
+  var base = model && Array.isArray(model.items) ? model : initial()
+  var key = alert && typeof alert.key === "string" && alert.key !== "" ? alert.key : ""
+  if (key === "" && typeof o.key === "string") key = o.key
+  var automatic = o.automatic !== undefined ? o.automatic === true : !(alert && alert.automatic === false)
+  var dismissed = _dismissedCopy(base)
+
+  if (automatic && o.dnd === true) {
+    if (key === "") return base
+    if (dismissed[key] !== true) {
+      dismissed[key] = true
+      return { seq: base.seq, items: base.items, dismissed: dismissed }
     }
+    return base
   }
+  if (key !== "" && dismissed[key] === true) return base
+  if (key !== "") {
+    for (var d = 0; d < base.items.length; d++)
+      if (base.items[d].key === key) return base
+  }
+
+  // Drop expired scheduled items; keep future ones so their turn is preserved.
+  var items = []
+  for (var i = 0; i < base.items.length; i++) {
+    if (now < base.items[i].until) items.push(base.items[i])
+  }
+  var lastUntil = now
+  for (var j = 0; j < items.length; j++) {
+    if (items[j].until > lastUntil) lastUntil = items[j].until
+  }
+  var id = base.seq + 1
+  var at = Math.max(now, lastUntil)
+  items.push({
+    id: id, key: key,
+    kind: alert.kind, title: alert.title, detail: alert.detail,
+    glyph: alert.glyph,
+    level: typeof alert.level === "number" ? alert.level : null,
+    at: at, until: at + ALERT_MS
+  })
+  return { seq: id, items: items, dismissed: dismissed }
 }
 
+// The alert whose display window contains `now`, or null. Scheduled items do
+// not show early and expired items do not show late.
 function current(model, now) {
-  return model.current && now < model.current.until ? model.current : null
+  if (!model || !Array.isArray(model.items)) return null
+  for (var i = 0; i < model.items.length; i++) {
+    var a = model.items[i]
+    if (now < a.until) return now >= a.at ? a : null
+  }
+  return null
 }
 
+// Gate per window. `blockedId` is a sequence watermark: alerts at or below it
+// arrived while the window was blocked. Returns the watermark to store.
 function gate(model, blockedId, blocked, now) {
+  var mark = typeof blockedId === "number" && isFinite(blockedId) ? blockedId : 0
   var a = current(model, now)
-  if (!a) return { show: false, blockedId: blockedId }
-  if (a.id === blockedId) return { show: false, blockedId: blockedId }
-  if (blocked) return { show: false, blockedId: a.id }
-  return { show: true, blockedId: blockedId }
+  if (!a) return { show: false, blockedId: mark }
+  if (blocked) {
+    var latest = model && typeof model.seq === "number" ? model.seq : 0
+    return { show: false, blockedId: Math.max(mark, latest, a.id) }
+  }
+  if (a.id <= mark) return { show: false, blockedId: mark }
+  return { show: true, blockedId: mark }
+}
+
+// Dismiss by event key. The key stays dismissed so a later re-read of the same
+// event cannot reopen it; remaining alerts keep their order, with the next one
+// starting now when the visible alert was dismissed.
+function dismiss(model, key, now) {
+  var base = model && Array.isArray(model.items) ? model : initial()
+  if (typeof key !== "string" || key === "") return base
+  var dismissed = _dismissedCopy(base)
+  dismissed[key] = true
+  var rem = []
+  for (var i = 0; i < base.items.length; i++) {
+    var item = base.items[i]
+    if (item.key === key || !(now < item.until)) continue
+    var copy = {}
+    for (var k in item) if (Object.prototype.hasOwnProperty.call(item, k)) copy[k] = item[k]
+    rem.push(copy)
+  }
+  var t = now
+  var start = 0
+  if (rem.length > 0 && rem[0].at <= now && now < rem[0].until) {
+    t = rem[0].until
+    start = 1
+  }
+  for (var j = start; j < rem.length; j++) {
+    rem[j].at = t
+    rem[j].until = t + ALERT_MS
+    t += ALERT_MS
+  }
+  return { seq: base.seq, items: rem, dismissed: dismissed }
+}
+
+// Omarchy notification-service DND answer: "on" | "off", else null (unknown /
+// malformed output keeps the last reconciled state).
+function parseDnd(text) {
+  var s = String(text === undefined || text === null ? "" : text).replace(/^\s+|\s+$/g, "").toLowerCase()
+  if (s === "on") return true
+  if (s === "off") return false
+  return null
 }
 
 function charging(capacity, timeToFullSeconds) {
@@ -79,6 +181,7 @@ function filesOnly() {
 
 if (typeof module !== "undefined") module.exports = {
   ALERT_MS: ALERT_MS, GLYPHS: GLYPHS, initial: initial, push: push, current: current,
-  gate: gate, charging: charging, bluetooth: bluetooth,
+  gate: gate, dismiss: dismiss, isDismissed: isDismissed, parseDnd: parseDnd,
+  charging: charging, bluetooth: bluetooth,
   mic: mic, shelfAdded: shelfAdded, filesOnly: filesOnly
 }

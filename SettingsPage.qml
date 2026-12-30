@@ -14,8 +14,12 @@ Item {
 
   readonly property int openDelay: island && island.settings ? island.settings.openDelay : 300
   readonly property int closeDelay: island && island.settings ? island.settings.closeDelay : 100
+  readonly property int animationScale: island && island.settings && island.settings.animationScale !== undefined
+    ? Math.round(island.settings.animationScale) : 100
   readonly property bool needsEntry: (island && !island.entryExists) || page.lastResult === "noentry"
   readonly property bool hudWaiting: island && island.settings && island.settings.hud === true && !island.hudEffective
+
+  signal contentHeightChanged()
 
   function current(key) {
     return page.island && page.island.settings ? page.island.settings[key] === true : SettingsGroups.defaultFor(key)
@@ -31,6 +35,7 @@ Item {
   }
   function count() { return 0 }
   function heightFor() { return settingsColumn.implicitHeight }
+  onSelectedGroupChanged: page.contentHeightChanged()
 
   onVisibleChanged: if (page.visible) flick.contentY = 0
 
@@ -252,29 +257,51 @@ Item {
           Rectangle {
             visible: group.groupId === "appearance"
             width: parent.width
-            height: visible ? 46 : 0
+            height: visible ? 96 : 0
             radius: 10
             color: Qt.rgba(1, 1, 1, 0.06)
 
-            Row {
+            Column {
               anchors.fill: parent
-              spacing: 8
+              spacing: 4
 
-              DelayStepper {
-                width: (parent.width - parent.spacing) / 2
-                height: parent.height
-                label: "Open delay"
-                from: 0; to: 600; step: 10
-                value: page.openDelay
-                onChanged: function(next) { page.commit({ openDelay: next }) }
+              Row {
+                width: parent.width
+                height: 46
+                spacing: 8
+
+                DelayStepper {
+                  width: (parent.width - parent.spacing) / 2
+                  height: parent.height
+                  label: "Open delay"
+                  from: 0; to: 600; step: 10
+                  value: page.openDelay
+                  onChanged: function(next) { page.commit({ openDelay: next }) }
+                }
+                DelayStepper {
+                  width: (parent.width - parent.spacing) / 2
+                  height: parent.height
+                  label: "Close delay"
+                  from: 50; to: 1500; step: 50
+                  value: page.closeDelay
+                  onChanged: function(next) { page.commit({ closeDelay: next }) }
+                }
               }
-              DelayStepper {
-                width: (parent.width - parent.spacing) / 2
-                height: parent.height
-                label: "Close delay"
-                from: 50; to: 1500; step: 50
-                value: page.closeDelay
-                onChanged: function(next) { page.commit({ closeDelay: next }) }
+
+              Row {
+                width: parent.width
+                height: 46
+                spacing: 8
+
+                DelayStepper {
+                  width: (parent.width - parent.spacing) / 2
+                  height: parent.height
+                  label: "Animation scale"
+                  unit: "%"
+                  from: 0; to: 200; step: 10
+                  value: page.animationScale
+                  onChanged: function(next) { page.commit({ animationScale: next }) }
+                }
               }
             }
           }

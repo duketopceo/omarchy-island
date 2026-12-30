@@ -105,7 +105,6 @@ PanelWindow {
   onZoneChanged: win.motion = []
   onCardShownChanged: {
     if (!win.cardShown) {
-      win.hold.ids = []
       win.page = "music"
       win.chips = Pages.chips(win.island ? win.island.pageAvail : ({}), win.island ? win.island.pageLive : ({}), win.page)
     } else {
@@ -113,6 +112,7 @@ PanelWindow {
       win.zoneCardW = win.geom.card.width
       win.zoneFresh = true
     }
+    win.recomputeLayout()
     if (win.island) win.island.refreshOpened()
     win.refreshAlert()
     if (win.cardShown) Qt.callLater(win.commitCard)
@@ -120,6 +120,12 @@ PanelWindow {
   onPageChanged: {
     if (win.island) win.island.refreshOpened()
     if (win.cardShown) Qt.callLater(win.commitCard)
+  }
+  Connections {
+    target: card
+    function onContentHeightChanged() {
+      if (win.cardShown && win.page === "settings") Qt.callLater(win.commitCard)
+    }
   }
 
   // ---- card size commit (KTD2) ----
@@ -186,9 +192,29 @@ PanelWindow {
   // next time the activities or cardShown change, and a notifying write here
   // would make `layout` depend on its own result (a binding loop).
   property var hold: ({ ids: [] })
-  readonly property var layout: Activity.layout(win.island ? win.island.activities : [], win.hold.ids,
-                                                win.cardShown, win.island ? win.island.activityClock : 0)
-  onLayoutChanged: win.hold.ids = win.cardShown ? win.layout.held : []
+  // The activity explicitly promoted from the secondary bubble. Promotion
+  // wins the top slot while the activity stays live; once it expires or is
+  // no longer eligible the id is cleared so a later event cannot resurrect it.
+  property string promoteId: ""
+  property var layout: ({ top: null, second: null, rows: [], held: [] })
+  function layoutHas(lay, id) {
+    if (lay.top && lay.top.id === id) return true
+    for (var i = 0; i < lay.rows.length; i++) {
+      if (lay.rows[i] && lay.rows[i].id === id) return true
+    }
+    return false
+  }
+  // Computed explicitly rather than as a binding: updating the hold from the
+  // result inside a binding would make `layout` depend on itself.
+  function recomputeLayout() {
+    var next = Activity.layout(win.island ? win.island.activities : [], win.hold.ids,
+                               win.cardShown, win.island ? win.island.activityClock : 0,
+                               win.promoteId)
+    win.layout = next
+    win.hold.ids = win.cardShown ? next.held : []
+    if (win.promoteId !== "" && !win.layoutHas(next, win.promoteId)) win.promoteId = ""
+  }
+  onPromoteIdChanged: win.recomputeLayout()
 
   // ---- geometry ----
   readonly property var monitor: Hyprland.monitorFor(win.screen)
@@ -220,6 +246,8 @@ PanelWindow {
   Connections {
     target: win.island
     function onAlertModelChanged() { win.refreshAlert() }
+    function onActivitiesChanged() { win.recomputeLayout() }
+    function onActivityClockChanged() { win.recomputeLayout() }
   }
   // One-shot, armed to the shown alert's end, so it collapses on time.
   Timer {
@@ -274,13 +302,17 @@ PanelWindow {
   // sweep. Re-evaluated only when one of those inputs changes (edgeKey), so an
   // off light costs nothing.
   readonly property bool reduceMotion: Commons.Style.duration(1) === 0
+  // Animation scale (Settings.js animationScale, 0..200%). It scales emitted
+  // spring/feedback motion params, never the boundary geometry or zone rects.
+  readonly property int animationScale: win.island && win.island.settings && win.island.settings.animationScale !== undefined
+    ? Math.round(Motion.clampScale(win.island.settings.animationScale)) : Motion.SCALE_DEFAULT
   readonly property var edgeTop: {
     var top = win.layout.top
     if (top === null) return null
     var p = top.progress
     return { id: top.id, progress: typeof p === "number" ? Math.round(p * 100) / 100 : undefined }
   }
-  readonly property int edgeAlertId: win.island && win.island.alertModel && win.island.alertModel.current ? win.island.alertModel.current.id : 0
+  readonly property int edgeAlertId: win.alertShown ? win.alertShown.id : 0
   readonly property bool edgeEnabled: win.island && win.island.settings ? win.island.settings.edgeLight !== false : true
   readonly property string edgeKey: (win.edgeTop ? win.edgeTop.id + ":" + win.edgeTop.progress : "-") + "|" + win.edgeAlertId + "|" + win.edgeEnabled
   property var edge: ({ mode: "off", progress: 0, alertId: 0 })
@@ -319,6 +351,20 @@ PanelWindow {
   property real bodyW: 0
   property real bodyH: 0
   property var spring: ({ w: { x: 0, v: 0, target: 0 }, h: { x: 0, v: 0, target: 0 }, preset: Motion.preset("resize") })
+  // Detached secondary bubble (R1): computed from the layout's second slot
+  // and the actual animating body width/height, so it can never overlap the
+  // notch body. Hidden while the card is open or under fullscreen.
+  readonly property var bubble: Activity.bubbleRect(win.layout, {
+    stageWidth: win.zoneWin.width,
+    stageHeight: win.zoneWin.height,
+    bodyWidth: Math.max(1, win.bodyW),
+    bodyHeight: Math.max(1, win.bodyH),
+    cardShown: win.cardShown,
+    fullscreen: win.fullscreenNow,
+    height: Activity.BUBBLE_H,
+    gap: Activity.BUBBLE_GAP,
+    margin: Activity.BUBBLE_MARGIN
+  })
   property var last: null
   // The last alert, kept while its content fades out after the alert ends.
   property var alertHeld: null
@@ -355,15 +401,17 @@ PanelWindow {
 
   function startBody(w, name) {
     var st = win.spring
-    if (win.reduceMotion) {
-      // Reduce motion: an instant set, nothing drawn in between.
-      win.spring = { w: { x: w.w, v: 0, target: w.w }, h: { x: w.h, v: 0, target: w.h }, preset: st.preset }
+    if (win.reduceMotion || win.animationScale <= 0) {
+      // Reduce motion or animation scale 0: an instant set, nothing drawn in between.
+      win.spring = { w: { x: w.w, v: 0, target: w.w }, h: { x: w.h, v: 0, target: w.h },
+                     preset: Motion.scaledPreset("resize", win.animationScale) }
       win.bodyW = w.w
       win.bodyH = w.h
       win.unsettled = false
       return
     }
-    win.spring = { w: Motion.retarget(st.w, w.w), h: Motion.retarget(st.h, w.h), preset: Motion.preset(name) }
+    win.spring = { w: Motion.retarget(st.w, w.w), h: Motion.retarget(st.h, w.h),
+                   preset: Motion.scaledPreset(name, win.animationScale) }
     win.unsettled = true
   }
 
@@ -409,6 +457,7 @@ PanelWindow {
     function onHyprRevisionChanged() { win.refreshFullscreen() }
   }
   Component.onCompleted: {
+    win.recomputeLayout()
     win.initBody()
     win.refreshFullscreen()
     // The alert already current when this window starts never sweeps.
@@ -417,7 +466,10 @@ PanelWindow {
   }
   visible: !win.fullscreenNow
 
-  mask: Region { item: hotZone }
+  mask: Region {
+    item: hotZone
+    Region { item: bubbleView.visible ? bubbleView : null }
+  }
 
   // ---- event plumbing ----
   // A compact click on the pill showing `activity`: media opens Music, other
@@ -428,6 +480,30 @@ PanelWindow {
     if (target !== "") win.page = target
     win.send("click")
     if (target !== "" && !win.cardShown) win.page = "music"
+  }
+
+  // Secondary bubble activation (R1): promote it into the primary slot, then
+  // open its surface when Presentation maps one. Pointer activation is
+  // consumed by the bubble's own handler; this never re-enters the pill.
+  function activateBubble() {
+    var a = win.layout.second
+    if (!a || win.cardShown || win.fullscreenNow) return
+    var id = String(a.id || "")
+    if (id === "") return
+    win.promoteId = id
+    var target = Presentation.splitTarget(a)
+    if (target !== "") {
+      win.page = target
+      win.send("click")
+      if (!win.cardShown) win.page = "music"
+    }
+  }
+
+  // Downward card swipe dismissed it at release (R3); close through the same
+  // escape rule as Escape, after the gesture pointer already released.
+  function dismissByGesture() {
+    if (!win.cardShown) return
+    win.send("escape")
   }
 
   function send(event) {
@@ -482,6 +558,18 @@ PanelWindow {
     s.top = win.layout.top ? win.layout.top.id : ""
     s.second = win.layout.second ? win.layout.second.id : ""
     s.held = win.hold.ids
+    s.promoted = win.promoteId
+    s.animationScale = win.animationScale
+    s.bubble = {
+      show: win.bubble.show,
+      id: win.bubble.activity ? win.bubble.activity.id : "",
+      rect: win.bubble.rect,
+      minimal: win.bubble.activity ? win.bubble.activity.minimal : null
+    }
+    s.gesture = {
+      active: card.gesture.active, axis: card.gesture.axis, dx: card.gesture.dx, dy: card.gesture.dy,
+      reason: card.gesture.reason, fired: card.gesture.fired, feedback: card.gestureFeedback
+    }
     s.presentation = { mode: win.mode, surface: win.notch ? "notch" : "theme", pillWidth: win.target.width,
                        earWidth: win.target.earWidth, cardSurface: win.cardSurface,
                        cardWidth: win.cardW, cardHeight: win.cardH }
@@ -490,7 +578,8 @@ PanelWindow {
                 cardWidth: win.cardW, cardHeight: win.cardH,
                 baseWidth: Notch.baseWidth(win.geom), compactKind: win.layout.top ? win.layout.top.id : "",
                 topRadius: body.topR, bottomRadius: body.bottomR }
-    s.alert = win.alertShown ? { kind: win.alertShown.kind, title: win.alertShown.title } : null
+    s.alert = win.alertShown ? { id: win.alertShown.id, key: win.alertShown.key,
+                                 kind: win.alertShown.kind, title: win.alertShown.title } : null
     return s
   }
 
@@ -662,6 +751,7 @@ PanelWindow {
           maxRows: win.cardRows
           surface: win.cardSurface
           mediaActivity: win.mediaAct
+          animationScale: win.animationScale
           opacity: win.slot === "card" ? 1 : 0
           visible: opacity > 0.01
           now: win.island ? win.island.now : new Date()
@@ -674,6 +764,7 @@ PanelWindow {
           onCardClicked: win.send("cardClick")
           onHoldStart: win.send("holdStart")
           onHoldEnd: win.send("holdEnd")
+          onDismissRequested: win.dismissByGesture()
 
           Behavior on opacity {
             NumberAnimation { duration: Commons.Style.duration(win.slot === "card" ? 180 : 120); easing.type: Easing.OutCubic }
@@ -735,6 +826,20 @@ PanelWindow {
         }
 
         // Compact-pill clicks arrive from the bar widget (clickOpening).
+      }
+
+      // Detached secondary activity bubble: separate top-layer item in stage
+      // coordinates, outside the notch body and its own mask region.
+      ActivityBubble {
+        id: bubbleView
+        z: 10
+        x: win.bubble.rect.x
+        y: win.bubble.rect.y
+        width: win.bubble.rect.width
+        height: win.bubble.rect.height
+        visible: win.bubble.show
+        activity: win.bubble.activity
+        onActivated: win.activateBubble()
       }
     }
   }

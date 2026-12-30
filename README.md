@@ -40,6 +40,12 @@ Backups live outside the plugin directory:
   cutout, clamped in `Notch.js`. A screen with no cutout gets a capsule.
 - Hover or click opens the body. Default hover delays are 300 ms open and
   100 ms close.
+- One primary activity drives the compact body. A second live activity gets a
+  detached 30 px capsule offset 8 px from the body (right, left or below,
+  whichever fits without overlap) with its minimal descriptor (`Activity.js`).
+  Clicking the bubble promotes that activity to primary and opens its surface
+  or page. The bubble hides while the card is open or the screen is
+  fullscreen.
 - **Home** is 720 x 224 inside the body. On a notched panel the body starts at
   32 px compact height, so the card includes the inert camera band above its
   content.
@@ -50,6 +56,11 @@ Backups live outside the plugin directory:
 - The compact body, alerts and card share one spring-driven outline.
   Interrupted motion continues from its current value and velocity.
 - The card and alerts hide while a real fullscreen window is on that screen.
+- Card gestures: a horizontal swipe on a media surface skips next/previous
+  only when the player advertises that capability; a downward swipe on the open
+  card dismisses it. Sliders, scroll areas and controls claim their drag first,
+  so seeking and calendar scrolling never skip or dismiss. Drag feedback and
+  motion presets follow the `animationScale` setting.
 
 ## Home overview
 
@@ -158,9 +169,17 @@ System. Toggle rows default on and numeric values clamp to typed bounds.
 | `edgeLight` | true | Appearance: Edge light | Bottom-edge light for alerts and progress. |
 | `openDelay` | 300 | Appearance: Open delay (ms) | Hover dwell before opening; 0–600 ms. |
 | `closeDelay` | 100 | Appearance: Close delay (ms) | Hover leave delay before closing; 50–1500 ms. |
+| `animationScale` | 100 | Appearance: Animation scale (%) | Scales motion preset durations and drag feedback; 0–200%, 0 snaps with zero feedback. |
 | `cameraWidth` | 0 | Config only | Logical-px camera width override; 0 selects automatically. |
 
 ## Live activities and indicators
+
+Each live activity is normalized with compact and minimal descriptors. Closed
+layout uses priority order for the primary slot and shows at most one secondary
+activity in the detached bubble. While the card is open, each live activity
+held in the top or row slots keeps its slot until it ends, so controls do not
+move under the pointer; `cardOnly` activities stay in card rows only. A
+promoted activity stays primary while it remains live.
 
 - **Media**: art, title, artist, progress, transport, optional web art and album
   art tint for Home.
@@ -179,12 +198,23 @@ System. Toggle rows default on and numeric values clamp to typed bounds.
   capture process.
 - **Shelf**: dropped files stay listed for one hour.
 
-## Alerts
+## Alerts and Do Not Disturb
 
-Transient alerts appear for three seconds when the card is closed and the
-screen is not fullscreen: charging, Bluetooth connection, microphone mute,
-shelf file added and shelf files-only. A newer alert replaces the current one.
-An alert blocked by fullscreen is not replayed later.
+Transient alerts are queued by event identity and shown one at a time for three
+seconds each: charging, Bluetooth connection, microphone mute, shelf file added
+and shelf files-only. Alerts arriving close together keep their order and are
+scheduled after the previous alert's window, so a newer alert never drops or
+overlaps the current one. Dismissing an alert records its event key; pushing or
+re-reading that event cannot reopen it. An alert blocked by fullscreen is not
+replayed later.
+
+Automatic alerts reconcile against Omarchy's authoritative notification DND
+through `omarchy-shell notifications isDnd` before deciding. `quiet.json` is
+watched only as a change trigger, never parsed as truth. While DND is on,
+automatic transient alerts are suppressed, not queued, and their event key is
+consumed so clearing DND never replays them. Persistent activities such as a
+running timer are unaffected. Manual previews are non-automatic and still show
+under DND.
 
 The edge light follows the same alert id: a new alert sweeps once; an activity
 with numeric progress fills the line; otherwise the light is off.
@@ -210,8 +240,9 @@ $QS ipc call island act screenrecording stop
 
 `act` rejects `seek`; seeking is card-only with the real drag position.
 `state` reports state, page, chips, indicators, activities, timer, recording,
-audio sinks, battery, calendar event count, pill/card rectangles,
-presentation including `cardSurface`, and window geometry.
+audio sinks, battery, calendar event count, pill/card rectangles, detached
+bubble, gesture state, presentation including `cardSurface`, window geometry,
+DND state (`on`, `known`, `reason`), alert queue count and dismissed count.
 
 ## Tests and validation
 
@@ -223,8 +254,12 @@ omarchy plugin validate .
 The Node suite covers pure modules and the calendar helper: geometry/layout,
 pages, calendar week/day logic and DST/all-day windows, helper JSON/URL rules,
 audio, clock, Blip parsing, palette, recording, shelf, timer, HUD, charging,
-Bluetooth and privacy. `omarchy plugin validate` checks manifest shape only; it
-does not compile QML. Runtime proof requires loading the plugin in Quickshell.
+Bluetooth and privacy, plus the shared interaction model: `Activity.js` slot
+holding and bubble geometry, `Alert.js` queue/dismissal/DND rules, `Gesture.js`
+axis lock and capability gating, `Motion.js` animation scaling, cross-module
+Island integration scenarios, and the typed Settings groups.
+`omarchy plugin validate` checks manifest shape only; it does not compile QML.
+Runtime proof requires loading the plugin in Quickshell.
 
 ## Files
 
@@ -232,7 +267,8 @@ does not compile QML. Runtime proof requires loading the plugin in Quickshell.
   recording, IPC.
 - `IslandWindow.qml`: per-screen layer-shell window, one-body shape, input,
   motion, pointer hover rules and commit sizing.
-- `Pill.qml`, `Card.qml`, `HomeView.qml`: compact ears, open-surface router and
+- `Pill.qml`, `ActivityBubble.qml`, `Card.qml`, `HomeView.qml`: compact ears,
+  detached secondary bubble, open-surface router with gestures and
   Boring-style Home.
 - `MessagesPage.qml`, `ShelfPage.qml`, `SettingsPage.qml`: utility pages.
 - `TimerSetupView.qml`, `TimerView.qml`, `ScreenRecordingView.qml`,
@@ -241,10 +277,14 @@ does not compile QML. Runtime proof requires loading the plugin in Quickshell.
   `ChargingStatus.qml`, `DnButton.qml`, `EmptyState.qml`: shared UI pieces.
 - `ShelfSource.qml`, `HudSource.qml`, `PrivacySource.qml`, `ChargingSource.qml`,
   `BluetoothSource.qml`, `CalendarSource.qml`, `ReminderSource.qml`,
-  `MediaSource.qml`, `PollSource.qml`: activity and state sources.
+  `MediaSource.qml`, `DndSource.qml`, `PollSource.qml`: activity, DND and state
+  sources.
 - Pure ES5 modules for geometry, clock, motion, hover, presentation, pages,
-  settings, calendar, alerts, timer, recording, audio, palette, Blip and shelf.
-- `tests/*.test.cjs`: Node checks for pure modules and helper scripts.
+  settings, calendar, activities, alerts, gestures, timer, recording, audio,
+  palette, Blip and shelf.
+- `tests/*.test.cjs`: Node checks for pure modules and helper scripts,
+  including `Activity`, `Alert`, `Gesture`, `Island` integration and
+  `Settings`.
 - `bin/island-probe`, `bin/island-camera`, `bin/island-calendar`,
   `bin/island-audio`, `bin/island-record`: local probes and actions.
 

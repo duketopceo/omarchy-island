@@ -31,6 +31,7 @@ All geometry is in logical pixels.
 | Running Timer | 372 x 92 | Built-in panel; screen clamped |
 | Screen recording | 332 x 92 | Built-in panel; screen clamped |
 | Alert | 360 x 76 max | Never wider than the card |
+| Secondary bubble | 48–168 x 30 | Detached capsule, 8 px gap/margin, no overlap |
 | Screen margin | 16 | Keeps the window off the screen edge |
 
 The transparent layer-shell window is centered at y=0 on each screen. Maximum
@@ -54,6 +55,10 @@ the capsule floor.
 - Home is full-bleed under the inert camera band. Utility pages draw their
   header below the same band.
 - Alerts and cards replace the same body rather than stacking a second window.
+- The secondary activity bubble is a detached capsule inside the same
+  layer-shell surface, offset to the right, left or below the body with an
+  8 px gap and never overlapping it. It hides while the card is open or the
+  screen is fullscreen; activating it promotes the activity to primary.
 - Layer namespace `omarchy-island`. Fullscreen windows suppress card and
   alerts.
 - Body and cards are opaque black. The player progress, selected Home control
@@ -79,6 +84,9 @@ the capsule floor.
 - A click or IPC summon opens immediately. Close clears transient hold and
   summon flags and blocks re-entry until the pointer leaves.
 - Reduce motion (`Style.duration(1) === 0`) snaps.
+- `animationScale` (0–200%, default 100) scales every motion preset's duration
+  in `Motion.scaledPreset()` while preserving its damping ratio; at 0 durations
+  and drag feedback are zero and the caller sets values instantly.
 - Home, utility and DynamicNotch views cross-fade. The outgoing page fades
   first; the incoming page waits, then fades in while the card height settles.
 
@@ -117,8 +125,10 @@ the capsule floor.
   4 px scrollbar. The empty state fills 144 px.
 - Utility pages share 24 px side padding and 8 px bottom padding.
 - Settings rows are 28 px controls in a compact grid beneath six group tabs.
-  Toggles use the accent when on. Delay fields step by 50 ms. Pointer wheel scroll is 56 px per step,
-  clamped to content.
+  Toggles use the accent when on. Open delay and animation scale step by 10
+  (ms/%); close delay steps by 50 ms. Pointer wheel scroll is 56 px per step,
+  clamped to content. Selecting a group notifies the window so the open card
+  commits the selected group's height instead of clipping taller groups.
 
 ## Pages (`Pages.js`)
 
@@ -216,7 +226,7 @@ fixed 224 px body height. Neither changes while that surface remains open.
 ### Settings
 
 - Activities: Alerts, Messages (Blip).
-- Appearance: Sans font, Edge light, Open delay, Close delay.
+- Appearance: Sans font, Edge light, Open delay, Close delay, Animation scale.
 - Media: Media, Web album art.
 - Calendar: Calendar, Reminders.
 - Shelf: Shelf.
@@ -244,16 +254,36 @@ fixed 224 px body height. Neither changes while that surface remains open.
 - Start is enabled only when `omarchy-capture-screenrecording` is present in
   the shell's tool probe. Stop runs the helper against the real recorder.
 
-## Activities and alerts (`Activity.js`, `Alert.js`, `Edge.js`)
+## Activities, alerts and gestures (`Activity.js`, `Alert.js`, `Gesture.js`, `Edge.js`)
 
 - Sources report `{ id, active, priority, text, glyph, card, ... }`.
+  `normalize()` adds compact and minimal descriptors; minimal text longer than
+  eight characters is shortened to seven plus an ellipsis. `cardOnly`
+  activities never take the compact primary or bubble slot.
 - Closed layout picks live activities by priority; the top activity drives
-  the ears. Media and idle keep the clock; media shows art and EqBars.
+  the ears. Media and idle keep the clock; media shows art and EqBars. The
+  next non-cardOnly activity appears in the detached secondary bubble with its
+  minimal descriptor. Clicking the bubble promotes it to primary and opens its
+  surface or page.
 - Open layout holds each live activity's slot while it stays active, so
   controls do not move under the pointer. New activities fill free slots.
-- Transient alerts last 3000 ms, replace each other, and are suppressed while
-  the card is open or the screen is fullscreen.
-- An alert blocked by fullscreen is not replayed.
+  Promotion wins the top slot while the promoted activity stays live.
+- Alerts form a queue keyed by event identity. Each alert lasts 3000 ms and is
+  scheduled after the previous alert's window, so close arrivals show
+  sequentially without overlap or loss. Dismissal and DND suppression store
+  the event key; a later push or re-read cannot reopen it.
+- Automatic alerts reconcile Omarchy DND through
+  `omarchy-shell notifications isDnd` before deciding; `quiet.json` is only a
+  change trigger. DND suppresses automatic alerts without queueing and
+  consumes their keys so clearing DND never replays them; non-automatic previews
+  still show. Alerts are hidden while the card is open or the screen is
+  fullscreen, and an alert blocked by fullscreen is not replayed.
+- Card gestures lock to one axis after 8 px. A 48 px horizontal swipe on a
+  media surface fires next/previous only when the player advertises that
+  capability; a 48 px downward swipe dismisses the open card. Controls,
+  sliders and scroll areas claim their drag before the card gesture layer.
+  Pointer cancel ends a gesture with no action, a committed gesture fires once,
+  and `Gesture.feedback()` scales the 24 px visual offset by `animationScale`.
 - Edge light sweeps once for a new alert, fills for numeric progress, else off.
 
 ## Colour

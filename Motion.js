@@ -15,6 +15,9 @@ var PRESETS = {
 }
 
 var SNAP_MS = Math.round(PRESETS.snap.duration * 1000)   // snap crossfade length in ms
+var SCALE_MIN = 0
+var SCALE_MAX = 200
+var SCALE_DEFAULT = 100
 
 var SETTLE_EPS = 0.25        // px: settled when within this of target and moving under this per frame
 var FRAME_S = 1 / 120        // frame the velocity test is measured over
@@ -32,6 +35,35 @@ function preset(name) {
     damping: 2 * TWO_PI * (1 - d.bounce) / d.duration,   // 4 pi (1 - bounce) / duration
     ratio: 1 - d.bounce
   }
+}
+
+function clampScale(scalePct) {
+  var n = Number(scalePct)
+  if (!isFinite(n)) return SCALE_DEFAULT
+  return Math.max(SCALE_MIN, Math.min(SCALE_MAX, n))
+}
+
+// The same spring preset with its duration scaled by the animation-scale
+// setting (percent, 0..200, default 100). Scaling duration scales stiffness by
+// 1/s^2 and damping by 1/s, so the damping ratio (bounce) is unchanged. At 0
+// the caller should set the value instantly; duration/stiffness/damping are 0.
+function scaledPreset(name, scalePct) {
+  var p = preset(name)
+  var pct = clampScale(scalePct)
+  if (pct === 0) {
+    return { name: name, duration: 0, bounce: p.bounce, stiffness: 0, damping: 0, ratio: p.ratio, scale: 0 }
+  }
+  var s = pct / 100
+  return {
+    name: name, duration: p.duration * s, bounce: p.bounce,
+    stiffness: p.stiffness / (s * s), damping: p.damping / s, ratio: p.ratio, scale: s
+  }
+}
+
+function scaledMs(ms, scalePct) {
+  var n = Number(ms)
+  if (!isFinite(n) || n <= 0) return 0
+  return n * clampScale(scalePct) / 100
 }
 
 // Exact closed-form advance of a damped spring by dt seconds (no integration
@@ -88,7 +120,9 @@ function reduced(from, to, elapsed, scale) {
 if (typeof module !== "undefined") {
   module.exports = {
     PRESETS: PRESETS, SNAP_MS: SNAP_MS, SETTLE_EPS: SETTLE_EPS, FRAME_S: FRAME_S, NEAR_PX: NEAR_PX, NEAR_V: NEAR_V, REDUCED_S: REDUCED_S,
-    preset: preset, step: step, retarget: retarget, settled: settled, nearSettled: nearSettled,
+    SCALE_MIN: SCALE_MIN, SCALE_MAX: SCALE_MAX, SCALE_DEFAULT: SCALE_DEFAULT,
+    preset: preset, clampScale: clampScale, scaledPreset: scaledPreset, scaledMs: scaledMs,
+    step: step, retarget: retarget, settled: settled, nearSettled: nearSettled,
     maxOvershoot: maxOvershoot, reduced: reduced
   }
 }

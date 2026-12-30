@@ -108,6 +108,16 @@ Item {
   readonly property var tools: root.probe && root.probe.tools ? root.probe.tools : ({})
   readonly property var power: root.probe && root.probe.power ? root.probe.power : ({})
 
+  // Omarchy Do Not Disturb, reconciled through its notification service (KTD6).
+  // The quiet file only triggers a re-read; it is never parsed as truth.
+  DndSource {
+    id: dnd
+    enabled: root.tools["omarchy-shell"] === true
+  }
+  readonly property bool dndOn: dnd.on
+  readonly property bool dndKnown: dnd.known
+  readonly property string dndReason: dnd.reason
+
   MediaSource {
     id: media
     enabled: root.settings.media === true
@@ -119,13 +129,20 @@ Item {
     id: charging
     enabled: root.settings.charging === true
     battery: root.power.batteries && root.power.batteries.length > 0 ? String(root.power.batteries[0]) : ""
-    onCharged: function(m) { root.pushAlert(Alert.charging(m.capacity, m.timeToFull)) }
+    onCharged: function(m) {
+      root.pushAlert(Alert.charging(m.capacity, m.timeToFull),
+                     "charging:" + String(m.until || Date.now()), { automatic: true })
+    }
   }
 
   BluetoothSource {
     id: bluetooth
     enabled: root.settings.bluetooth === true
-    onConnected: function(e) { root.pushAlert(Alert.bluetooth(e.name, e.battery)) }
+    onConnected: function(e) {
+      root.pushAlert(Alert.bluetooth(e.name, e.battery),
+                     "bluetooth:" + String(e.address || e.name || "") + ":" + Date.now(),
+                     { automatic: true })
+    }
   }
 
   CalendarSource {
@@ -145,7 +162,11 @@ Item {
     enabled: root.settings.privacy === true
     // Omarchy's OSD already shows mic mute unless the owner handed it over.
     watchMute: root.hudEffective && root.settings.alerts === true
-    onMicMuteFlipped: function(muted) { root.pushAlert(Alert.mic(muted)) }
+    onMicMuteFlipped: function(muted) {
+      root.pushAlert(Alert.mic(muted),
+                     "mic:" + (muted ? "muted" : "unmuted") + ":" + Date.now(),
+                     { automatic: true })
+    }
   }
   readonly property bool micInUse: privacy.micInUse
   readonly property bool cameraInUse: privacy.cameraInUse
@@ -158,7 +179,8 @@ Item {
   function shelfDrop(urls) {
     if (!shelf.enabled) return "off"
     var r = shelf.drop(urls)
-    root.pushAlert(r.accepted > 0 ? Alert.shelfAdded() : Alert.filesOnly())
+    root.pushAlert(r.accepted > 0 ? Alert.shelfAdded() : Alert.filesOnly(),
+                   "shelf:" + Date.now() + ":" + r.accepted, { automatic: true })
     return r.accepted > 0 ? "ok" : "files-only"
   }
   readonly property var shelfRows: shelf.rows
@@ -169,9 +191,46 @@ Item {
 
   // ---- transient alerts ----
   property var alertModel: Alert.initial()
-  function pushAlert(a) {
+  // Automatic alerts wait for the service reconciliation that their push
+  // requested, so a just-changed DND state is never judged from the previous
+  // read. A burst shares one reconciliation and preserves arrival order.
+  property var pendingAlerts: []
+  property bool alertReconcile: false
+  function flushAutomaticAlerts() {
+    var list = root.pendingAlerts
+    root.pendingAlerts = []
+    root.alertReconcile = false
+    if (root.settings.alerts !== true) return
+    for (var i = 0; i < list.length; i++) {
+      root.alertModel = Alert.push(root.alertModel, list[i].alert, Date.now(), {
+        key: list[i].key,
+        dnd: root.dndOn === true,
+        automatic: true
+      })
+    }
+  }
+  // Automatic transient alerts are queued by event identity and suppressed
+  // while Omarchy DND is on; suppression records the event key as consumed so
+  // clearing DND later never replays an old alert. User-triggered previews are
+  // not automatic and always show.
+  function pushAlert(a, key, opts) {
     if (root.settings.alerts !== true || !a) return
-    root.alertModel = Alert.push(root.alertModel, a, Date.now())
+    var o = opts || {}
+    var automatic = o.automatic !== undefined ? o.automatic === true : a.automatic !== false
+    var eventKey = key !== undefined && key !== null ? String(key) : (a.key !== undefined && a.key !== null ? String(a.key) : "")
+    if (automatic) {
+      root.pendingAlerts.push({ alert: a, key: eventKey })
+      if (!root.alertReconcile) {
+        root.alertReconcile = true
+        dnd.refresh(function() { root.flushAutomaticAlerts() })
+      }
+      return
+    }
+    root.alertModel = Alert.push(root.alertModel, a, Date.now(), {
+      key: eventKey,
+      dnd: false,
+      automatic: false
+    })
   }
   // Sample alerts for live checks and previews: `preview charging`.
   function previewAlert(kind) {
@@ -180,7 +239,7 @@ Item {
       bluetooth: Alert.bluetooth("Headphones", 0.8), mic: Alert.mic(true)
     }
     if (!samples[kind]) return "unknown"
-    root.pushAlert(samples[kind])
+    root.pushAlert(samples[kind], "preview:" + kind + ":" + Date.now(), { automatic: false })
     return root.settings.alerts === true ? "ok" : "off"
   }
 
@@ -388,7 +447,7 @@ Item {
     shelf: shelf.live
   })
 
-  onOpenedChanged: reminder.refresh()
+  onOpenedChanged: { reminder.refresh(); dnd.refresh() }
 
   // Every source's activity in one list; Activity.js lays it out per window.
   readonly property var activities: [hud.activity, root.recordingActivity(), media.activity,
@@ -400,6 +459,8 @@ Item {
 
   // One entry point for card controls and IPC. Returns "ok" or "unknown".
   function act(id, action, value) {
+    // Actions reconcile DND against the authoritative notification service.
+    if (root.tools["omarchy-shell"] === true) dnd.refresh()
     if (id === "media") {
       if (action === "toggle") { media.toggle(); return "ok" }
       if (action === "next") { media.next(); return "ok" }
@@ -579,6 +640,9 @@ Item {
       s.audio = { default: root.audioDefault, sinks: root.audioSinks }
       s.battery = { known: root.batteryKnown, percent: root.batteryPercent, status: root.batteryStatus }
       s.calendar = { events: root.calendarEvents.length }
+      s.dnd = { on: root.dndOn, known: root.dndKnown, reason: root.dndReason }
+      s.alertQueue = root.alertModel && root.alertModel.items ? root.alertModel.items.length : 0
+      s.alertDismissed = root.alertModel && root.alertModel.dismissed ? Object.keys(root.alertModel.dismissed).length : 0
       out.push(s)
     }
     return JSON.stringify(out)
