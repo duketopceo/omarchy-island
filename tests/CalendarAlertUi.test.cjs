@@ -460,8 +460,7 @@ Item {
 }
 `
 
-test('calendar alert fires once at lead boundary, wires Join/Dismiss, persists dismissal, and media refuses invalid', { timeout: 45000 }, async () => {
-  if (SKIP) { test.skip(SKIP); return }
+test('calendar alert fires once at lead boundary, wires Join/Dismiss, persists dismissal, and media refuses invalid', { skip: SKIP || false, timeout: 45000 }, async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'island-calendar-alert-'))
   let sway = null
   try {
@@ -606,8 +605,7 @@ Item {
 }
 `
 
-test('DND suppresses the calendar alert while activity stays live and clearing DND never replays it', { timeout: 45000 }, async () => {
-  if (SKIP) { test.skip(SKIP); return }
+test('DND suppresses the calendar alert while activity stays live and clearing DND never replays it', { skip: SKIP || false, timeout: 45000 }, async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'island-calendar-dnd-'))
   let sway = null
   try {

@@ -62,6 +62,10 @@ test('owned integration tests use the outer skip option and never call test.skip
     assert.equal(optionMatches.length, count, file + ' should pass skip: SKIP_REASON || false on ' + count + ' tests')
   }
   assert.match(source('MediaQmlRender.test.cjs'), /const SKIP_REASON = !fs\.existsSync\(qmlTestRunner\)/)
+  const calendarAlert = source('CalendarAlertUi.test.cjs')
+  assert.equal(calendarAlert.includes('test.skip('), false, 'CalendarAlertUi.test.cjs still calls test.skip inside a test body')
+  assert.equal((calendarAlert.match(/skip:\s*SKIP\s*\|\|\s*false/g) || []).length, 2,
+    'CalendarAlertUi.test.cjs should pass skip: SKIP || false on both tests')
 })
 
 test('missing quickshell/sway reports IntegrationCore integration cases as skipped, not passed', () => {
