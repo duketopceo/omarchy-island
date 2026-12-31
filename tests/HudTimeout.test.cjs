@@ -10,6 +10,7 @@ const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const { spawn, spawnSync } = require('node:child_process')
+const { runIsolatedSync } = require('./IsolatedProcess.cjs')
 
 const repoRoot = path.resolve(__dirname, '..')
 const COMMONS = '/usr/share/omarchy/shell/Commons'
@@ -135,7 +136,7 @@ async function startHarness() {
 
   function run(qml) {
     fs.writeFileSync(path.join(config, 'shell.qml'), qml)
-    const res = spawnSync('quickshell', ['-n', '-p', path.join(config, 'shell.qml')], {
+    const res = runIsolatedSync('quickshell', ['-n', '-p', path.join(config, 'shell.qml')], {
       env, encoding: 'utf8', timeout: 25000, maxBuffer: 8 * 1024 * 1024
     })
     const clean = (String(res.stdout || '') + '\n' + String(res.stderr || '')).replace(/\x1b\[[0-9;]*m/g, '')

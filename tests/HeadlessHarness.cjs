@@ -4,6 +4,7 @@ const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const { spawn, spawnSync } = require('node:child_process')
+const { runIsolatedSync } = require('./IsolatedProcess.cjs')
 
 const repoRoot = path.resolve(__dirname, '..')
 const commonsDir = '/usr/share/omarchy/shell/Commons'
@@ -133,7 +134,7 @@ function assertProbeDone(res, clean) {
 function runQml(dirs, env, qml, timeout) {
   const file = path.join(dirs.config, 'shell.qml')
   fs.writeFileSync(file, qml)
-  const res = spawnSync('quickshell', ['-n', '-p', file], {
+  const res = runIsolatedSync('quickshell', ['-n', '-p', file], {
     env, encoding: 'utf8', timeout: timeout || 20000, maxBuffer: 8 * 1024 * 1024
   })
   const { probes, clean } = parseProbes(`${res.stdout || ''}\n${res.stderr || ''}`)

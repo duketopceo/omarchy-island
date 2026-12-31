@@ -6,6 +6,7 @@ const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const { spawn, spawnSync } = require('node:child_process')
+const { runIsolatedSync } = require('./IsolatedProcess.cjs')
 
 const ROOT = path.join(__dirname, '..')
 const QML_FILES = [
@@ -208,7 +209,7 @@ async function startHarness(prefix) {
 
   function run(qml, extraEnv = {}) {
     fs.writeFileSync(path.join(config, 'shell.qml'), qml)
-    const res = spawnSync('quickshell', ['-n', '-p', path.join(config, 'shell.qml')], {
+    const res = runIsolatedSync('quickshell', ['-n', '-p', path.join(config, 'shell.qml')], {
       env: { ...env, ...extraEnv },
       encoding: 'utf8',
       timeout: 15000,

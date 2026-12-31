@@ -10,6 +10,7 @@ const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const { spawn, spawnSync } = require('node:child_process')
+const { runIsolatedSync } = require('./IsolatedProcess.cjs')
 
 const REPO = path.resolve(__dirname, '..')
 const COMMONS = '/usr/share/omarchy/shell/Commons'
@@ -200,7 +201,7 @@ async function stopSway(sway) {
 function runQml(dirs, env, qml, timeout) {
   const file = path.join(dirs.config, 'shell.qml')
   fs.writeFileSync(file, qml)
-  const res = spawnSync('quickshell', ['-n', '-p', file], {
+  const res = runIsolatedSync('quickshell', ['-n', '-p', file], {
     env, encoding: 'utf8', timeout: timeout || 30000, maxBuffer: 12 * 1024 * 1024
   })
   const clean = `${res.stdout || ''}\n${res.stderr || ''}`.replace(/\x1b\[[0-9;]*m/g, '')
