@@ -323,6 +323,14 @@ Item {
   }
   // Shared handles for the System page and the compact HUD controls.
   readonly property var hudSource: hud
+  // Cloned omarchy.osd bridge entry points (IslandOsdBridge.qml).
+  readonly property bool nativeOsdOpen: !!(root.hudSource && root.hudSource.nativeOsdOpen === true)
+  function showNativeOsd(payloadJson) {
+    return root.hudSource ? root.hudSource.showNativeOsd(payloadJson) === true : false
+  }
+  function closeNativeOsd() {
+    if (root.hudSource) root.hudSource.closeNativeOsd()
+  }
 
   // Global drives watcher / VPN poller owned by Island, not by the page.
   // Wait for shell.json to load so disabled preferences never start a helper

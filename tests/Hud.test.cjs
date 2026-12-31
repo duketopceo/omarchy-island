@@ -41,3 +41,94 @@ test('brightness converts to percent and flashes on change', () => {
   assert.equal(a.text, '75%')
   assert.equal(a.card, 'Brightness 75%')
 })
+
+const Osd = require('../Osd.js')
+
+function nativeVolume(now, duration) {
+  return Osd.parse(JSON.stringify({
+    icon: 'volume-high', message: '', value: '57', max: '100',
+    progressText: '57%', duration: String(duration)
+  }), now)
+}
+
+test('native OSD takes precedence over local HUD and keeps progress and icon', () => {
+  const p = nativeVolume(1000, 1200)
+  const model = Hud.showNative(Hud.initial(), p, 1000)
+  const a = Hud.activity(model, 1000)
+  assert.equal(a.active, true)
+  assert.equal(a.id, 'hud')
+  assert.equal(a.native, true)
+  assert.equal(a.kind, 'volume')
+  assert.equal(a.hasProgress, true)
+  assert.equal(a.level, 0.57)
+  assert.equal(a.text, '57%')
+  assert.equal(a.icon, 'volume')
+  assert.equal(a.glyph, p.glyph)
+  assert.equal(a.until, 2200)
+})
+
+test('native OSD suppresses watcher flashes and keeps the latest reading as baseline', () => {
+  let model = Hud.showNative(Hud.initial(), nativeVolume(1000, 1200), 1000)
+  model = Hud.step(model, { kind: 'volume', value: 0.57, muted: false }, 1200)
+  assert.equal(Hud.activity(model, 1200).native, true)
+  model = Hud.step(model, { kind: 'volume', value: 0.8, muted: false }, 1500)
+  assert.equal(Hud.activity(model, 1500).native, true)
+  assert.equal(Hud.activity(model, 1500).text, '57%')
+  assert.equal(Hud.activity(model, 2200).active, false)
+  const next = Hud.step(model, { kind: 'volume', value: 0.9, muted: false }, 2300)
+  const a = Hud.activity(next, 2300)
+  assert.equal(a.native, false)
+  assert.equal(a.text, '90%')
+  assert.equal(a.until, 2300 + Hud.FLASH_MS)
+})
+
+test('native close leaves an existing local flash untouched', () => {
+  let local = Hud.step(Hud.initial(), { kind: 'volume', value: 0.4, muted: false }, 1000)
+  local = Hud.step(local, { kind: 'volume', value: 0.65, muted: false }, 2000)
+  assert.equal(Hud.closeNative(local), local)
+  assert.equal(Hud.activity(Hud.closeNative(local), 2000).active, true)
+  let model = Hud.showNative(local, nativeVolume(2500, 1200), 2500)
+  model = Hud.closeNative(model)
+  assert.equal(Hud.activity(model, 2500).active, false)
+})
+
+test('zero-duration native OSD stays open and message-only payloads are live', () => {
+  const p = Osd.parse(JSON.stringify({
+    icon: 'media-pause', message: 'Paused · Song', duration: '0'
+  }), 3000)
+  const model = Hud.showNative(Hud.initial(), p, 3000)
+  const a = Hud.activity(model, 1000000)
+  assert.equal(a.active, true)
+  assert.equal(a.hasProgress, false)
+  assert.equal(a.text, 'Paused · Song')
+  assert.equal(a.icon, 'pause')
+  const blank = Osd.parse(JSON.stringify({ icon: '', message: '', duration: '0' }), 3000)
+  const bare = Hud.activity(Hud.showNative(Hud.initial(), blank, 3000), 3000)
+  assert.equal(bare.active, true)
+  assert.ok(bare.text.length > 0)
+})
+
+test('native icon-only native payload remains live via activity text fallback', () => {
+  const p = Osd.parse(JSON.stringify({ icon: 'keyboard', message: '', duration: '0' }), 4000)
+  const a = Hud.activity(Hud.showNative(Hud.initial(), p, 4000), 4500)
+  assert.equal(a.active, true)
+  assert.equal(a.hasProgress, false)
+  assert.equal(a.message, '')
+  assert.equal(a.icon, 'keyboard')
+})
+
+
+test('manual dismissal converts native progress into an interactive local flash', () => {
+  let model = Hud.showNative(Hud.initial(), nativeVolume(1000, 1200), 1000)
+  model = Hud.dismissNative(model, 1500)
+  const a = Hud.activity(model, 1500)
+  assert.equal(a.active, true)
+  assert.equal(a.native, false)
+  assert.equal(a.kind, 'volume')
+  assert.equal(a.text, '57%')
+  assert.equal(a.until, 1500 + Hud.FLASH_MS)
+  assert.equal(model.nativeShowing, false)
+  assert.equal(Hud.activity(model, 1500 + Hud.FLASH_MS).active, false)
+  const idle = Hud.initial()
+  assert.equal(Hud.dismissNative(idle, 1500), idle)
+})

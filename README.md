@@ -23,8 +23,17 @@ qs -p /usr/share/omarchy/shell ipc call island state
 ```
 
 `shell.json` must contain a plugins entry with id
-`io.github.duketopceo.island`. The plugin is `keepLoaded`; QML and JS edits need
-a shell restart.
+`io.github.duketopceo.island`. To run Island as the `omarchy.osd` clone, the
+same file must list `omarchy.osd` in `disabledPlugins` and
+`io.github.duketopceo.island` in `cloneSourceRestores`. Both records are
+required on a local install or upgrade where Island is already enabled; the
+registry only adds them when a user enables the clone through shell settings.
+Keep `hud` true for interactive takeover.
+
+The service and panel are `keepLoaded`, but panel hot reload keeps the old
+service instance and the new bridge then queues payloads indefinitely. After
+installing or updating the plugin, run a full shell restart (`omarchy restart
+shell`); a plugin-only reload is not sufficient.
 
 Backups live outside the plugin directory:
 `~/Downloads/claude/island-backup-0.8.0/` and
@@ -369,6 +378,21 @@ brightness helper is unavailable; volume remains usable independently. All
 HUD controls are backed by the shared `HudSource` and real `wpctl` or
 `brightnessctl` commands.
 
+### Native OSD bridge
+
+`IslandOsdBridge.qml` is the cloned `omarchy.osd` panel entry point. It accepts
+ShellIpc `osd` calls for `show`, `close`, `state` and `ping`. `Osd.js` mirrors
+Omarchy's payload rules: default 1200 ms duration, zero duration stays open
+until closed, invalid JSON is rejected, and progress clamps to its maximum.
+Native feedback renders in the Island even when `hud` is off.
+
+Native payloads never change the hardware control baseline. When interactive
+HUD is enabled, dragging, wheel stepping or muting while native volume or
+brightness feedback is visible converts it to the local interactive HUD, so it
+stays visible through the pending write. Without interactive HUD, native
+feedback is display-only. Interactive controls still require both `hud: true`
+and `omarchy.osd` in `disabledPlugins`.
+
 ### Stats
 
 The Stats section runs `bin/island-system-stats` only while the section is
@@ -508,6 +532,10 @@ intentional, not hidden placeholders:
   the headless suite. Live validation covers built-in preview and release.
 - **HUD mute:** volume and brightness writes were exercised live. Mute writes
   remain covered by the headless suite.
+- **Native OSD audio port icon:** the bridge ignores the payload's `audioSink`.
+  Omarchy swaps to the headphone glyph for volume on a headphone port; Island
+  keeps the normal volume glyph. Other native icon, message, progress and
+  duration fields are rendered.
 - **VPN scope:** no Tailscale authentication/login flow, no exit-node
   selection, no NordVPN account setup, no duration inferred from observation
   time, and no `sudo` or privilege-escalation commands.
@@ -542,7 +570,10 @@ isolated headless proof for System entry from Home battery and Settings, Focus
 activity and confirmation, DND write/read-back failure recovery, HUD drag/
 keyboard/mute/read-back/failure behavior, stats start/stop/reset, global drives
 watcher vs disabled snapshot, VPN polling vs disabled explicit Refresh,
-camera lifecycle/release, and OSD-gated disabled helpers. All helper scripts
+camera lifecycle/release, and OSD-gated disabled helpers. `NativeOsdBridge.test.cjs`
+adds isolated headless checks for the cloned panel, native payload rendering and
+duration, interactive HUD takeover on native feedback, and the real
+`PluginRegistry` clone resolve/restore path. All helper scripts
 used by that file are fakes in temporary directories; no live shell, config,
 audio, drive, VPN or camera state is touched.
 `omarchy plugin validate` checks manifest shape only; it does not compile QML.
@@ -550,7 +581,8 @@ Runtime proof requires loading the plugin in Quickshell.
 
 ## Files
 
-- `Island.qml`: service entry, settings, sources, alerts, Blip, audio, timer,
+- `Island.qml`, `IslandOsdBridge.qml`: service entry and cloned `omarchy.osd`
+  panel entry; Island owns settings, sources, alerts, Blip, audio, timer,
   recording, lyrics/shelf/calendar/reminder/system wiring, global DND, HUD,
   drives and VPN ownership, Focus activity, IPC.
 - `IslandWindow.qml`: per-screen layer-shell window, one-body shape, input,

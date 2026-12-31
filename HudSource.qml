@@ -3,6 +3,7 @@ import Quickshell
 import Quickshell.Io
 import Quickshell.Services.Pipewire
 import "Hud.js" as Hud
+import "Osd.js" as Osd
 import "SystemControls.js" as Controls
 
 // Opt-in volume/brightness HUD for the Island (KTD8). Readers live in a Loader
@@ -30,6 +31,8 @@ Scope {
   property var model: Hud.initial()
   property real now: Date.now()
   readonly property var activity: Hud.activity(src.model, src.now)
+  readonly property bool nativeOsdOpen: !!(src.model && src.model.nativeShowing === true &&
+    src.model.native && src.now < src.model.native.until)
 
   property var controls: Controls.initialHud()
   readonly property bool volumeAvailable: src.effective && src.volumeWritable &&
@@ -71,7 +74,7 @@ Scope {
     var t = Date.now()
     src.model = Hud.step(src.model, reading, t)
     src.now = t
-    if (src.activity.until > t) expire.restart()
+    src.armExpiry()
   }
 
   function ingest(reading) {
@@ -81,7 +84,51 @@ Scope {
     src.controls = result.model
     src.model = Hud.step(src.model, reading, t)
     src.now = t
-    if (src.activity.until > t) expire.restart()
+    src.armExpiry()
+  }
+
+  function activeUntil() {
+    if (src.model.nativeShowing && src.model.native)
+      return src.now < src.model.native.until ? src.model.native.until : 0
+    if (src.model.kind && src.now < src.model.until) return src.model.until
+    return 0
+  }
+
+  function armExpiry() {
+    var until = src.activeUntil()
+    if (!until || until >= Number.MAX_SAFE_INTEGER) {
+      expire.stop()
+      return
+    }
+    expire.interval = Math.max(50, Math.min(2147483647, until - src.now + 20))
+    expire.restart()
+  }
+
+  // Native OSD clone bridge: accepts Omarchy's osd JSON payload. Native
+  // feedback displays even when the local interactive HUD setting is off.
+  function showNativeOsd(payloadJson) {
+    var t = Date.now()
+    var parsed = Osd.parse(String(payloadJson || "{}"), t)
+    if (!parsed) return false
+    src.model = Hud.showNative(src.model, parsed, t)
+    src.now = t
+    src.armExpiry()
+    return true
+  }
+
+  function closeNativeOsd() {
+    var t = Date.now()
+    src.model = Hud.closeNative(src.model)
+    src.now = t
+    src.armExpiry()
+  }
+
+  function dismissNativeForManual() {
+    if (!src.model.nativeShowing) return
+    var t = Date.now()
+    src.model = Hud.dismissNative(src.model, t)
+    src.now = t
+    src.armExpiry()
   }
 
   // ---- Interactive requests: merge to newest, schedule a single write ----
@@ -89,30 +136,35 @@ Scope {
   function requestVolume(fraction) {
     if (!src.effective || !src.volumeAvailable) return
     src.controls = Controls.requestVolume(src.controls, fraction, Date.now())
+    src.dismissNativeForManual()
     src.scheduleVolume()
   }
 
   function requestVolumeBy(direction) {
     if (!src.effective || !src.volumeAvailable) return
     src.controls = Controls.stepVolume(src.controls, direction, Date.now())
+    src.dismissNativeForManual()
     src.scheduleVolume()
   }
 
   function toggleMute() {
     if (!src.effective || !src.volumeAvailable) return
     src.controls = Controls.toggleMute(src.controls, Date.now())
+    src.dismissNativeForManual()
     src.scheduleVolume()
   }
 
   function requestBrightness(fraction) {
     if (!src.effective || !src.brightnessAvailable) return
     src.controls = Controls.requestBrightness(src.controls, fraction, Date.now())
+    src.dismissNativeForManual()
     src.scheduleBrightness()
   }
 
   function requestBrightnessBy(direction) {
     if (!src.effective || !src.brightnessAvailable) return
     src.controls = Controls.stepBrightness(src.controls, direction, Date.now())
+    src.dismissNativeForManual()
     src.scheduleBrightness()
   }
 
@@ -347,9 +399,12 @@ Scope {
   onEffectiveChanged: {
     if (!src.effective) {
       src.stopWrites()
-      expire.stop()
       src.controls = Controls.initialHud()
-      src.model = Hud.initial()
+      if (src.nativeOsdOpen) src.armExpiry()
+      else {
+        expire.stop()
+        src.model = Hud.initial()
+      }
     }
   }
 
@@ -370,11 +425,17 @@ Scope {
     }
   }
 
-  // Redraw once the level has run out (one-shot).
+  // Redraw once the active local flash or native OSD has run out.
   Timer {
     id: expire
-    interval: Hud.FLASH_MS + 100
-    onTriggered: src.now = Date.now()
+    repeat: false
+    onTriggered: {
+      var t = Date.now()
+      src.now = t
+      if (src.model.nativeShowing && src.model.native && !(t < src.model.native.until))
+        src.model = Hud.closeNative(src.model)
+      src.armExpiry()
+    }
   }
 
   // ---- Interactive writers/readback (only run on explicit requests) ----

@@ -8,10 +8,15 @@
   "homepage": "https://github.com/duketopceo/omarchy-island",
   "description": "MacBook notch island in the Omarchy shell: a black notch body that grows for live activities and drops a card on hover or click",
   "kinds": [
-    "service"
+    "service",
+    "panel"
   ],
   "keepLoaded": true,
   "entryPoints": {
-    "service": "Island.qml"
+    "service": "Island.qml",
+    "panel": "IslandOsdBridge.qml"
+  },
+  "omarchy": {
+    "clonedFrom": "omarchy.osd"
   }
 }

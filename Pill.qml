@@ -33,12 +33,16 @@ Item {
   readonly property string hudKind: pill.aid === "hud" && pill.topActivity
     ? String(pill.topActivity.kind || "") : ""
   readonly property bool hudTop: pill.aid === "hud"
+  readonly property bool hudNative: pill.hudTop && pill.topActivity && pill.topActivity.native === true
+  readonly property bool hudHasBar: pill.hudTop && pill.topActivity && pill.topActivity.hasProgress === true
+  readonly property string hudMessage: pill.hudTop && pill.topActivity ? String(pill.topActivity.message || "") : ""
+  readonly property string hudGlyph: pill.hudTop && pill.topActivity ? String(pill.topActivity.glyph || "") : ""
   readonly property bool hudVolumeUsable: pill.hudTop && pill.hud &&
     pill.hud.effective === true && pill.hudKind === "volume" && pill.hud.volumeAvailable === true
   readonly property bool hudBrightnessUsable: pill.hudTop && pill.hud &&
     pill.hud.effective === true && pill.hudKind === "brightness" && pill.hud.brightnessAvailable === true
   readonly property bool hudUsable: pill.hudVolumeUsable || pill.hudBrightnessUsable
-  readonly property string hudError: !pill.hud || !pill.hudTop ? ""
+  readonly property string hudError: !pill.hud || !pill.hudTop || pill.hudNative ? ""
     : (pill.hudKind === "brightness" ? String(pill.hud.brightnessError || "")
       : (pill.hudKind === "volume" ? String(pill.hud.volumeError || "") : ""))
   readonly property string hudActualText: pill.topActivity ? String(pill.topActivity.text || "") : ""
@@ -146,16 +150,39 @@ Item {
 
   // ---- HUD ----
   NotchIcon {
-    visible: pill.aid === "hud" && pill.hudError === ""
+    visible: pill.aid === "hud" && !pill.hudNative && pill.hudError === ""
     x: pill.hasCutout ? Math.max(0, (pill.leftW - width) / 2) : 16
     anchors.verticalCenter: parent.verticalCenter
     width: 18; height: 18
     name: pill.topActivity && pill.topActivity.kind === "brightness" ? "brightness" : "volume"
     color: "white"
   }
+  Icon {
+    objectName: "hudNativeIcon"
+    visible: pill.hudNative && pill.hudGlyph !== ""
+    x: pill.hasCutout ? Math.max(0, (pill.leftW - width) / 2) : 16
+    anchors.verticalCenter: parent.verticalCenter
+    size: 18
+    pixelSize: 16
+    glyph: pill.hudGlyph
+    color: "white"
+  }
+  Face {
+    objectName: "hudNativeText"
+    visible: pill.hudNative && !pill.hudHasBar && pill.hudMessage !== ""
+    x: pill.rightContentX(width)
+    width: Math.min(implicitWidth, Math.max(0, pill.rightUsable))
+    anchors.verticalCenter: parent.verticalCenter
+    text: pill.hudMessage
+    color: "white"
+    font.pixelSize: 13
+    font.weight: Font.Medium
+    elide: Text.ElideRight
+    maximumLineCount: 1
+  }
   Face {
     objectName: "hudErrorText"
-    visible: pill.aid === "hud" && pill.hudError !== ""
+    visible: pill.aid === "hud" && !pill.hudNative && pill.hudError !== ""
     x: pill.hasCutout ? 8 : 16
     width: Math.max(0, pill.leftW - (pill.hasCutout ? 14 : 24))
     anchors.verticalCenter: parent.verticalCenter
@@ -168,7 +195,7 @@ Item {
   Item {
     id: hudBarArea
     objectName: "hudBarArea"
-    visible: pill.aid === "hud"
+    visible: pill.aid === "hud" && pill.hudHasBar
     x: pill.hudBarX - 8
     width: pill.hudBarW + 16
     height: 28

@@ -28,6 +28,7 @@ const JS_FILES = [
   'Drives.js',
   'Vpn.js',
   'Hud.js',
+  'Osd.js',
   'Camera.js',
   'Icons.js',
   'Fonts.js',
