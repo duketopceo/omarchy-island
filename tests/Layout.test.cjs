@@ -18,6 +18,18 @@ test('Home expanded surface is 720 wide with the compact band plus its body', ()
   assert.deepEqual(utility, { width: 640, height: 380, top: 24, bottom: 36 })
 })
 
+test('HUD drops below the notch without widening the idle pill', () => {
+  const g = { hasCutout: true, cameraWidth: 186, compactHeight: 32 }
+  const idle = Notch.compact(g, { kind: '' })
+  const hud = Notch.compact(g, { kind: 'hud' })
+  assert.equal(Notch.HUD_DROP_H, 24)
+  assert.equal(hud.width, idle.width)
+  assert.equal(hud.height, idle.height + Notch.HUD_DROP_H)
+  const bare = { hasCutout: false, cameraWidth: 160, compactHeight: 32 }
+  assert.equal(Notch.compact(bare, { kind: 'hud' }).width, Notch.compact(bare, { kind: '' }).width)
+  assert.equal(Notch.compact(bare, { kind: 'hud' }).height, 32 + Notch.HUD_DROP_H)
+})
+
 const Layout = require('../Layout.js')
 
 test('Home sits on one 4 px grid with exact column and band edges', () => {

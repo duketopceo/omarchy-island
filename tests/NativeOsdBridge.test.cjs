@@ -129,6 +129,7 @@ const QML = String.raw`
 import QtQuick 6.11
 import Quickshell
 import Quickshell.Io
+import qs.Commons as Commons
 
 Item {
   id: root
@@ -224,6 +225,7 @@ Item {
 
       if (root.stage === 0) {
         if (Quickshell.screens.length === 0) return
+        Commons.Style.reduceMotion = true
         var payload = JSON.stringify({
           icon: "volume-high", message: "", value: "57", max: "100",
           progressText: "57%", duration: "2200"
@@ -266,12 +268,34 @@ Item {
         root.check(pill && pill.hudHasBar === true, "pill shows native progress bar")
         var icon = root.byName(root.win.contentItem, "hudNativeIcon")
         var bar = root.byName(root.win.contentItem, "hudBarArea")
+        var track = root.byName(root.win.contentItem, "hudBarTrack")
+        var fill = root.byName(root.win.contentItem, "hudBarFill")
         var msg = root.byName(root.win.contentItem, "hudNativeText")
         var drag = root.byName(root.win.contentItem, "hudDragArea")
         root.check(icon && icon.visible === true, "native icon is visible")
         root.check(bar && bar.visible === true, "native progress bar is visible")
         root.check(msg && msg.visible === false, "message text is hidden for progress payload")
         root.check(drag && drag.enabled === false, "drag is disabled while HUD setting is off")
+        root.check(pill && pill.dropHeight === 24 && pill.height === pill.bandHeight + 24,
+          "native HUD drops 24px below the notch")
+        root.check(root.win.want.h === pill.height, "body target matches the dropped HUD height")
+        var iconPos = icon ? icon.mapToItem(pill, 0, 0) : null
+        var barPos = bar ? bar.mapToItem(pill, 0, 0) : null
+        root.check(iconPos && iconPos.y >= pill.bandHeight,
+          "native icon sits in the drop row below the notch")
+        root.check(barPos && barPos.y >= pill.bandHeight,
+          "native progress bar sits in the drop row below the notch")
+        root.check(iconPos && barPos && iconPos.x + icon.width <= barPos.x,
+          "native icon precedes the bar in one row")
+        var rowLeft = Math.min(iconPos.x, barPos.x)
+        var rowRight = Math.max(iconPos.x + icon.width, barPos.x + bar.width)
+        root.check(Math.abs((rowLeft + rowRight) / 2 - pill.width / 2) <= 1,
+          "native HUD row is centered under the notch")
+        root.check(bar.width >= 100, "native HUD bar uses the wider drop row")
+        root.check(track && fill && Math.abs(track.shownLevel - top.level) < 0.01,
+          "native bar level is applied to the animated track")
+        root.check(track && fill && Math.abs(fill.width - track.width * top.level) <= 1,
+          "native bar fill matches the payload level")
         root.probe("PROGRESS", {
           until: root.expiresAt, top: top, pillNative: pill ? pill.hudNative : null,
           iconVisible: icon ? icon.visible : null, barVisible: bar ? bar.visible : null,
@@ -284,9 +308,15 @@ Item {
 
       if (root.stage === 2) {
         if (Date.now() < root.expiresAt + 120) return
+        if (bridge.opened || island.hudSource.nativeOsdOpen || (top && top.id === "hud")) return
         var icon2 = root.byName(root.win.contentItem, "hudNativeIcon")
         var bar2 = root.byName(root.win.contentItem, "hudBarArea")
         var msg2 = root.byName(root.win.contentItem, "hudNativeText")
+        var pill2 = root.findPillItem(root.win.contentItem)
+        root.check(pill2 && pill2.dropHeight === 0 && pill2.height === pill2.bandHeight,
+          "HUD notch returns to the compact band after expiry")
+        root.check(root.win.target.height === root.win.geom.compactHeight,
+          "body target returns to the compact height")
         root.check(bridge.opened === false, "bridge closes when duration expires")
         root.check(island.hudSource.nativeOsdOpen === false, "native HUD source reports expired")
         root.check(!root.win.layout.top || root.win.layout.top.id !== "hud", "HUD activity leaves the top slot")
@@ -319,12 +349,19 @@ Item {
         root.check(bar3 && bar3.visible === false, "message-only payload hides the bar")
         root.check(msg3 && msg3.visible === true, "message text is visible")
         root.check(msg3 && msg3.text === "Paused · Song", "message text content matches")
-        root.check(msg3 && pill && msg3.width <= pill.rightUsable + 1, "message width is capped to right ear")
+        root.check(msg3 && pill && msg3.x >= 16 && msg3.x + msg3.width <= pill.width - 16 + 1,
+          "message fits inside the drop row inset")
+        root.check(icon3 && msg3 && pill && msg3.y >= pill.bandHeight,
+          "message text sits in the drop row below the notch")
+        var msgLeft = Math.min(icon3.x, msg3.x)
+        var msgRight = Math.max(icon3.x + icon3.width, msg3.x + msg3.width)
+        root.check(pill && Math.abs((msgLeft + msgRight) / 2 - pill.width / 2) <= 1,
+          "message row is centered under the notch")
         root.probe("MESSAGE", {
           opened: bridge.opened, top: top,
           iconVisible: icon3 ? icon3.visible : null, barVisible: bar3 ? bar3.visible : null,
           msgVisible: msg3 ? msg3.visible : null, msgText: msg3 ? msg3.text : null,
-          msgWidth: msg3 ? msg3.width : null, rightUsable: pill ? pill.rightUsable : null
+          msgWidth: msg3 ? msg3.width : null, pillWidth: pill ? pill.width : null
         })
         var closed = bridge.close()
         root.check(closed === true, "close returns true with service present")
@@ -359,6 +396,10 @@ Item {
         root.check(icon5 && icon5.visible === true, "keyboard icon is visible")
         root.check(bar5 && bar5.visible === false, "icon-only payload hides the bar")
         root.check(msg5 && msg5.visible === false, "empty message hides text")
+        root.check(icon5 && pill && icon5.y >= pill.bandHeight,
+          "icon-only HUD sits in the drop row")
+        root.check(icon5 && pill && Math.abs(icon5.x + icon5.width / 2 - pill.width / 2) <= 1,
+          "icon-only HUD centers under the notch")
         root.probe("ICON_ONLY", {
           opened: bridge.opened, top: top,
           iconVisible: icon5 ? icon5.visible : null, barVisible: bar5 ? bar5.visible : null,
@@ -525,6 +566,8 @@ Item {
         root.check(pill && pill.hudNative === false, "manual drag converts native feedback to local HUD")
         root.check(drag && drag.enabled === true, "drag stays enabled after manual request")
         root.check(bar && bar.visible === true, "progress bar stays visible after manual request")
+        root.check(pill && pill.dropHeight === 24 && bar && bar.y >= pill.bandHeight,
+          "local HUD keeps the drop row after manual takeover")
         root.check(hud.nativeOsdOpen === false, "native bridge state clears after manual takeover")
         root.check(hud.controls.volume.desired && hud.controls.volume.desired.pct === 30,
           "manual drag requests 30 percent")

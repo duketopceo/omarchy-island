@@ -1612,10 +1612,15 @@ Item {
       root.check(typeof drag.requestAt === "function" && drag.objectName === "hudDragArea",
         "HUD drag area exposes requestAt")
       root.check(drag.focus === true, "HUD drag area keyboard focusable")
+      var bar39 = root.byName(p39, "hudBarArea")
+      root.check(p39.dropHeight === 24 && p39.height === p39.bandHeight + 24,
+        "Pill HUD drops below the notch")
+      root.check(bar39 && bar39.visible === true && bar39.y >= p39.bandHeight,
+        "Pill HUD bar sits in the drop row")
       root.check(root.island.hudSource.controls.volume.actual.pct === 20,
         "HUD source actual remains 20 baseline before drag")
-      drag.requestAt(8 + 50 * 0.5)
-      drag.requestAt(8 + 50 * 0.7)
+      drag.requestAt(p39.hudBarW * 0.5)
+      drag.requestAt(p39.hudBarW * 0.7)
       root.stage = 40
       root.wait = 0
       return

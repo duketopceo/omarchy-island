@@ -85,6 +85,27 @@ test('animation scale changes emitted motion parameters, never boundary geometry
   assert.equal(Motion.clampScale(-3), 0)
 })
 
+test('HUD drop animates through intermediate heights and settles without overshoot', () => {
+  const start = 32
+  const end = start + Notch.HUD_DROP_H
+  const preset = Motion.preset('resize')
+  let state = { x: start, v: 0, target: end }
+  const heights = []
+  for (let i = 0; i < 120; i++) {
+    state = Motion.step(state, 1 / 120, preset)
+    heights.push(state.x)
+  }
+  assert.ok(heights[0] > start && heights[0] < end)
+  assert.equal(heights.every(h => h >= start - 1e-6 && h <= end + 1e-6), true)
+  assert.equal(Motion.settled(state), true)
+  assert.ok(Math.abs(state.x - end) < 0.25)
+  // Closing mid-drop retargets from the current height instead of jumping.
+  const mid = Motion.step({ x: start, v: 0, target: end }, 1 / 120, preset)
+  const closing = Motion.retarget(mid, start)
+  assert.ok(closing.x > start && closing.x < end)
+  assert.equal(closing.target, start)
+})
+
 test('two alerts present sequentially and dismissing one blocks re-reads', () => {
   let model = Alert.initial()
   model = Alert.push(model, Object.assign(Alert.mic(true), { key: 'mic:on:1' }), NOW)

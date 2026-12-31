@@ -17,6 +17,8 @@ var TRAIL_PAD = 16
 var INNER_PAD = 10
 var MEDIA_CLUSTER_W = 22 + 4 + (6 * 2.1 + 5 * 1.8)
 var IDLE_MEDIA_EAR = Math.ceil(MEDIA_CLUSTER_W + TRAIL_PAD + INNER_PAD)
+// HUD feedback drops below the physical notch instead of widening the ears.
+var HUD_DROP_H = 24
 
 function clampScreen(w, g, opts) {
   var sw = num(opts && opts.screenWidth)
@@ -33,20 +35,19 @@ function compact(g, opts) {
   // trailing inset and a cushion against the cutout.
   var extra = 2 * IDLE_MEDIA_EAR - 16
   if (kind === "charging" || kind === "battery") extra = 180
-  else if (kind === "hud") extra = o.circle ? 85 : 140
   else if (kind === "bluetooth") extra = 150
   else if (kind === "mic" || kind === "shelf" || kind === "alert") extra = 120
   else if (kind === "timer") {
     var label = String(o.timerLabel || "0:00")
     extra = label.indexOf("h") >= 0 ? 150 : ((label.indexOf(":") >= 0 || /m$/.test(label)) ? 110 : 170)
   } else if (kind === "screenrecording") extra = o.detailed === false ? 60 : 115
-  else if (kind === "media" || kind === "") extra = 2 * IDLE_MEDIA_EAR - 16
+  else if (kind === "media" || kind === "hud" || kind === "") extra = 2 * IDLE_MEDIA_EAR - 16
   else extra = 70
   if (o.dots > 0) extra += 26
   var w = clampScreen(base + extra, g, o)
   var left = g.hasCutout ? (w - num(g.cameraWidth)) / 2 : (w - base) / 2
   return {
-    width: w, height: h,
+    width: w, height: h + (kind === "hud" ? HUD_DROP_H : 0),
     earWidth: Math.max(0, left),
     textWidth: Math.max(0, left - (o.dots > 0 ? 26 : 0)),
     dotSlot: o.dots > 0 ? 26 : 0
@@ -93,7 +94,7 @@ function expanded(g, surface, opts) {
 
 if (typeof module !== "undefined") module.exports = {
   baseWidth: baseWidth, baseHeight: baseHeight, compact: compact, expanded: expanded, SURFACES: SURFACES,
-  HOME_W: HOME_W, HOME_EXTRA_H: HOME_EXTRA_H,
+  HOME_W: HOME_W, HOME_EXTRA_H: HOME_EXTRA_H, HUD_DROP_H: HUD_DROP_H,
   TRAIL_PAD: TRAIL_PAD, INNER_PAD: INNER_PAD,
   MEDIA_CLUSTER_W: MEDIA_CLUSTER_W, IDLE_MEDIA_EAR: IDLE_MEDIA_EAR
 }

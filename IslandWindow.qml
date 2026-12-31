@@ -779,6 +779,7 @@ PanelWindow {
           opacity: win.slot === "pill" ? 1 : 0
           visible: opacity > 0.01
           now: win.island ? win.island.now : new Date()
+          bandHeight: Notch.baseHeight(win.geom)
           earWidth: win.target.earWidth
           textWidth: win.target.textWidth
           dotSlot: win.target.dotSlot

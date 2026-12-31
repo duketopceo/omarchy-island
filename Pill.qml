@@ -9,13 +9,15 @@ import "Notch.js" as Notch
 
 // DynamicNotch compact surface on the black notch: idle and Now Playing keep
 // the clock in the left ear. Idle pairs it with the date on the right; Now
-// Playing pairs it with artwork and art-tinted bars. HUD shows its icon and
-// level bar; timer shows a countdown ring and label; screen recording shows a
-// live red dot and clock. Privacy dots sit beside the camera in a reserved slot.
+// Playing pairs it with artwork and art-tinted bars. HUD drops a short row
+// below the notch with its icon and level bar; timer shows a countdown ring
+// and label; screen recording shows a live red dot and clock. Privacy dots sit
+// beside the camera in a reserved slot.
 Item {
   id: pill
 
   property date now: new Date()
+  property int bandHeight: 32
   property int earWidth:0
   property int textWidth:0
   property int dotSlot:0
@@ -46,8 +48,35 @@ Item {
     : (pill.hudKind === "brightness" ? String(pill.hud.brightnessError || "")
       : (pill.hudKind === "volume" ? String(pill.hud.volumeError || "") : ""))
   readonly property string hudActualText: pill.topActivity ? String(pill.topActivity.text || "") : ""
-  readonly property int hudBarW: 50
-  readonly property real hudBarX: pill.rightEdge - pill.rightW + Math.round((pill.rightUsable - pill.hudBarW) / 2)
+  readonly property real dropHeight: Math.max(0, pill.height - pill.bandHeight)
+  readonly property real hudCenterY: pill.bandHeight + pill.dropHeight / 2
+  readonly property bool hudLocalIcon: pill.hudTop && !pill.hudNative && pill.hudError === ""
+  readonly property bool hudNativeIcon: pill.hudNative && pill.hudGlyph !== ""
+  readonly property bool hudIconShown: pill.hudNativeIcon || pill.hudLocalIcon
+  readonly property bool hudBarShown: pill.hudTop && pill.hudHasBar &&
+    (pill.hudNative || pill.hudError === "")
+  readonly property bool hudMessageShown: pill.hudNative && !pill.hudHasBar && pill.hudMessage !== ""
+  readonly property bool hudErrorShown: pill.hudTop && !pill.hudNative && pill.hudError !== ""
+  readonly property int hudIconSize: 18
+  readonly property int hudGap: 10
+  // A wide, thumb-friendly track centered under the notch. Narrow screens give
+  // up bar length before the icon or side inset collide.
+  readonly property int hudBarW: Math.max(44, Math.min(140, Math.round(pill.width - 60)))
+  readonly property real hudMessageMaxW: Math.max(0, pill.width - 32 -
+    (pill.hudIconShown ? pill.hudIconSize + pill.hudGap : 0))
+  readonly property real hudMessageW: pill.hudMessageShown
+    ? Math.min(hudNativeText.implicitWidth, pill.hudMessageMaxW) : 0
+  readonly property real hudContentW: pill.hudBarShown
+    ? (pill.hudIconShown ? pill.hudIconSize + pill.hudGap : 0) + pill.hudBarW
+    : (pill.hudMessageShown
+      ? (pill.hudIconShown ? pill.hudIconSize + pill.hudGap : 0) + pill.hudMessageW
+      : (pill.hudIconShown ? pill.hudIconSize : 0))
+  readonly property real hudContentX: Math.round((pill.width - pill.hudContentW) / 2)
+  readonly property real hudIconX: pill.hudContentX
+  readonly property real hudBarX: pill.hudContentX +
+    (pill.hudIconShown ? pill.hudIconSize + pill.hudGap : 0)
+  readonly property real hudMessageX: pill.hudContentX +
+    (pill.hudIconShown ? pill.hudIconSize + pill.hudGap : 0)
 
   function hudSetFraction(fraction) {
     if (!pill.hudUsable || !pill.hud) return
@@ -148,67 +177,78 @@ Item {
     }
   }
 
-  // ---- HUD ----
+  // ---- HUD: one centered row in the downward notch extension ----
   NotchIcon {
-    visible: pill.aid === "hud" && !pill.hudNative && pill.hudError === ""
-    x: pill.hasCutout ? Math.max(0, (pill.leftW - width) / 2) : 16
-    anchors.verticalCenter: parent.verticalCenter
-    width: 18; height: 18
+    visible: pill.hudLocalIcon
+    x: pill.hudIconX
+    y: Math.round(pill.hudCenterY - height / 2)
+    width: pill.hudIconSize; height: pill.hudIconSize
     name: pill.topActivity && pill.topActivity.kind === "brightness" ? "brightness" : "volume"
     color: "white"
   }
   Icon {
     objectName: "hudNativeIcon"
-    visible: pill.hudNative && pill.hudGlyph !== ""
-    x: pill.hasCutout ? Math.max(0, (pill.leftW - width) / 2) : 16
-    anchors.verticalCenter: parent.verticalCenter
-    size: 18
+    visible: pill.hudNativeIcon
+    x: pill.hudIconX
+    y: Math.round(pill.hudCenterY - height / 2)
+    size: pill.hudIconSize
     pixelSize: 16
     glyph: pill.hudGlyph
     color: "white"
   }
   Face {
     objectName: "hudNativeText"
-    visible: pill.hudNative && !pill.hudHasBar && pill.hudMessage !== ""
-    x: pill.rightContentX(width)
-    width: Math.min(implicitWidth, Math.max(0, pill.rightUsable))
-    anchors.verticalCenter: parent.verticalCenter
+    visible: pill.hudMessageShown
+    x: pill.hudMessageX
+    y: Math.round(pill.hudCenterY - height / 2)
+    width: pill.hudMessageW
+    height: 20
     text: pill.hudMessage
     color: "white"
     font.pixelSize: 13
     font.weight: Font.Medium
     elide: Text.ElideRight
     maximumLineCount: 1
+    verticalAlignment: Text.AlignVCenter
   }
   Face {
     objectName: "hudErrorText"
-    visible: pill.aid === "hud" && !pill.hudNative && pill.hudError !== ""
-    x: pill.hasCutout ? 8 : 16
-    width: Math.max(0, pill.leftW - (pill.hasCutout ? 14 : 24))
-    anchors.verticalCenter: parent.verticalCenter
+    visible: pill.hudErrorShown
+    x: 16
+    y: Math.round(pill.hudCenterY - height / 2)
+    width: Math.max(0, pill.width - 32)
+    height: 20
     text: (pill.hudActualText !== "" ? pill.hudActualText + " \u00b7 " : "") + pill.hudError
     color: "#ff8080"
-    font.pixelSize: 9
+    font.pixelSize: 11
     font.weight: Font.Medium
     elide: Text.ElideRight
+    maximumLineCount: 1
+    horizontalAlignment: Text.AlignHCenter
+    verticalAlignment: Text.AlignVCenter
   }
   Item {
     id: hudBarArea
     objectName: "hudBarArea"
-    visible: pill.aid === "hud" && pill.hudHasBar
-    x: pill.hudBarX - 8
-    width: pill.hudBarW + 16
-    height: 28
-    anchors.verticalCenter: parent.verticalCenter
+    visible: pill.hudBarShown
+    x: pill.hudBarX
+    y: Math.round(pill.hudCenterY - height / 2)
+    width: pill.hudBarW
+    height: 24
 
     Rectangle {
-      x: 8
+      objectName: "hudBarTrack"
       anchors.verticalCenter: parent.verticalCenter
-      width: pill.hudBarW; height: 6; radius: 3
+      width: parent.width; height: 6; radius: 3
       color: Qt.rgba(1, 1, 1, 0.16)
       readonly property real level: pill.topActivity ? Math.max(0, Math.min(1, Number(pill.topActivity.level) || 0)) : 0
+      property real shownLevel: level
+      Behavior on shownLevel {
+        NumberAnimation { duration: Commons.Style.duration(140); easing.type: Easing.OutCubic }
+      }
       Rectangle {
-        width: parent.width * parent.level
+        objectName: "hudBarFill"
+        width: parent.width * parent.shownLevel
         height: parent.height
         radius: parent.radius
         color: Qt.hsla(0.33 * (1 - parent.level), 0.86, 0.68, 1)
@@ -227,7 +267,7 @@ Item {
       cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
 
       function requestAt(px) {
-        pill.hudSetFraction((Number(px) - 8) / pill.hudBarW)
+        pill.hudSetFraction(Number(px) / pill.hudBarW)
       }
       onPressed: function(mouse) {
         if (!pill.hudUsable) return
@@ -378,7 +418,7 @@ Item {
     visible: pill.dotSlot > 0
     spacing: Presentation.DOT_GAP
     x: pill.hasCutout ? pill.width / 2 + pill.cameraWidth / 2 + Presentation.DOT_PAD : pill.width - 16 - Presentation.DOT_SLOT
-    anchors.verticalCenter: parent.verticalCenter
+    y: Math.round(pill.bandHeight / 2 - height / 2)
     readonly property var base: ({ h: Commons.Color.urgent.hslHue, s: Commons.Color.urgent.hslSaturation, l: Commons.Color.urgent.hslLightness })
     Rectangle {
       visible: pill.cameraInUse
