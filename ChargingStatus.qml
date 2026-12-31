@@ -1,16 +1,23 @@
 import QtQuick 6.11
+import "Battery.js" as Battery
 
 // DynamicNotch charging row: title left, percentage and a live battery gauge
-// right. Red at 20% or below, green otherwise.
+// right. Color follows the derived battery state instead of a lone 20% cutoff.
 Item {
   id: row
   property var theme: null
   readonly property var t: theme ? theme.notifications : defaultTheme.notifications
   property string title: "Charging"
+  property string status: "Charging"
   property real level: 0
   property string percentText: ""
   readonly property real clamped: Math.max(0, Math.min(1, Number(row.level) || 0))
-  readonly property color tint: row.clamped <= 0.2 ? row.t.urgent : row.t.positive
+  readonly property string stateKey: Battery.state(row.status, Math.round(row.clamped * 100))
+  readonly property string tone: Battery.tone(row.stateKey)
+  readonly property color tint: row.tone === "positive" ? row.t.positive
+    : row.tone === "warning" ? row.t.warning
+    : row.tone === "urgent" ? row.t.urgent : row.t.text
+  readonly property bool charging: row.stateKey === "charging"
   Theme { id: defaultTheme }
   readonly property string pct: row.percentText !== "" ? row.percentText : Math.round(row.clamped * 100) + "%"
 
@@ -35,15 +42,27 @@ Item {
     font.features: ({ "tnum": 1 })
   }
 
+  NotchIcon {
+    visible: row.charging
+    anchors.right: pctText.left
+    anchors.rightMargin: 5
+    anchors.verticalCenter: parent.verticalCenter
+    width: 11; height: 13
+    name: "bolt"
+    color: row.t.positive
+    theme: row.theme
+  }
+
   Rectangle {
     id: battery
     x: row.width - 16 - width
     anchors.verticalCenter: parent.verticalCenter
     width: 28; height: 16
     radius: 6
-    color: "transparent"
+    color: row.t.hover
     border.width: 1.2
-    border.color: Qt.rgba(row.tint.r, row.tint.g, row.tint.b, 0.45)
+    border.color: Qt.rgba(row.tint.r, row.tint.g, row.tint.b,
+                          row.tone === "neutral" ? 0.45 : 0.62)
 
     Rectangle {
       x: 2
@@ -51,6 +70,7 @@ Item {
       height: parent.height - 4
       width: Math.max(1, (parent.width - 4) * row.clamped)
       radius: 4
+      visible: row.clamped > 0
       color: row.tint
     }
   }

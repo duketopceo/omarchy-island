@@ -2110,7 +2110,7 @@ test('disabled driveActivity/vpnActivity issue no background commands and OSD ga
     }
   })
 
-// ---------------- Home battery entry standalone proof ----------------
+// ---------------- Home idle output and battery states standalone proof ----------------
 
 const HOME_QML = String.raw`
 import QtQuick 6.11
@@ -2132,6 +2132,17 @@ Item {
     property bool batteryKnown: root.stage === 2 ? false : true
     property int batteryPercent: 80
     property string batteryStatus: "Discharging"
+    property int audioRefresh: 0
+    property int audioSet: 0
+    property string chosenSink: ""
+    property var audioSinks: ([
+      { name: "sink-a", label: "Built-in Audio", outputKind: "speakers", current: true }
+    ])
+    function refreshAudio() { mockIsland.audioRefresh++ }
+    function setAudioSink(name) {
+      mockIsland.audioSet++
+      mockIsland.chosenSink = String(name)
+    }
     property bool recordingActive: false
     property var tools: ({})
     property var pageAvail: ({ messages: false, shelf: false })
@@ -2160,7 +2171,10 @@ Item {
   function finish() {
     var failed = []
     for (var i = 0; i < root.checks.length; i++) if (!root.checks[i].ok) failed.push(root.checks[i].msg)
-    console.log("PROBE:RESULT:" + JSON.stringify({ failures: root.failures, failed: failed, opened: root.opened }))
+    console.log("PROBE:RESULT:" + JSON.stringify({
+      failures: root.failures, failed: failed, opened: root.opened,
+      audioRefresh: mockIsland.audioRefresh, audioSet: mockIsland.audioSet
+    }))
     console.log("PROBE:DONE:true")
     root.stage = 99
     Qt.quit()
@@ -2189,11 +2203,16 @@ Item {
         if (root.wait < 3) return
         var battery = root.byName(home, "homeBattery")
         var button = root.byName(home, "homeBatteryButton")
+        var output = root.byName(home, "homeOutputButton")
         root.check(home.width === 720 && home.height === 224, "Home grid stays 720x224")
         root.check(home.batteryOk === true, "known battery enables Home entry")
         root.check(battery !== null && battery.visible === true, "Home battery visible when known")
         root.check(button !== null && button.enabled === true, "Home battery button enabled when known")
         root.check(button !== null && typeof button.clicked === "function", "Home battery button clickable")
+        root.check(output !== null && output.visible === true && output.enabled === true,
+          "idle Home exposes the real output control")
+        root.check(home.outputLabel === "Built-in Audio", "output control reads the current sink")
+        root.check(home.outputIconName === "volume", "output control uses the sink kind icon")
         if (button) button.clicked(null)
         root.stage = 1
         root.wait = 0
@@ -2216,6 +2235,79 @@ Item {
         root.check(bt2 !== null && bt2.enabled === false, "Home battery button disabled when unknown")
         root.check(root.opened.length === 1, "unknown battery emits no openPage")
         root.check(home.width === 720 && home.height === 224, "Home grid unchanged after hide")
+        root.stage = 3
+        root.wait = 0
+        return
+      }
+      if (root.stage === 3) {
+        if (root.wait < 3) return
+        var out = root.byName(home, "homeOutputButton")
+        root.check(home.batteryState === "discharging", "discharging state derived")
+        root.check(home.batteryTone === "neutral", "discharging uses the neutral text tone")
+        root.check(home.batteryCharging === false, "discharging shows no charge bolt")
+        if (out) out.clicked()
+        root.stage = 4
+        root.wait = 0
+        return
+      }
+      if (root.stage === 4) {
+        if (root.wait < 2) return
+        root.check(home.pickerOpen === true, "output control opens the PipeWire picker")
+        root.check(mockIsland.audioRefresh >= 1, "opening the picker refreshes real outputs")
+        root.check(root.opened.length === 1, "output picker stays inside Home")
+        home.chooseSink("sink-a")
+        root.check(mockIsland.audioSet === 1 && mockIsland.chosenSink === "sink-a",
+          "choosing a sink calls the real setter")
+        root.check(home.pickerOpen === false, "choosing a sink closes the picker")
+        mockIsland.batteryStatus = "Charging"
+        root.stage = 5
+        root.wait = 0
+        return
+      }
+      if (root.stage === 5) {
+        if (root.wait < 2) return
+        root.check(home.batteryState === "charging", "charging state derived")
+        root.check(home.batteryTone === "positive", "charging uses the positive tone")
+        root.check(home.batteryCharging === true, "charging shows the bolt")
+        mockIsland.batteryStatus = "Not charging"
+        root.stage = 6
+        root.wait = 0
+        return
+      }
+      if (root.stage === 6) {
+        if (root.wait < 2) return
+        root.check(home.batteryState === "notcharging", "not-charging state derived")
+        root.check(home.batteryTone === "warning", "not charging uses the warning tone")
+        root.check(home.batteryCharging === false, "not charging shows no bolt")
+        mockIsland.batteryPercent = 15
+        root.stage = 7
+        root.wait = 0
+        return
+      }
+      if (root.stage === 7) {
+        if (root.wait < 2) return
+        root.check(home.batteryState === "low", "low state derived at 20 percent or less")
+        root.check(home.batteryTone === "warning", "low battery uses the warning tone")
+        mockIsland.batteryStatus = "Discharging"
+        mockIsland.batteryPercent = 8
+        root.stage = 8
+        root.wait = 0
+        return
+      }
+      if (root.stage === 8) {
+        if (root.wait < 2) return
+        root.check(home.batteryState === "critical", "critical state derived at 10 percent or less")
+        root.check(home.batteryTone === "urgent", "critical battery uses the urgent tone")
+        mockIsland.batteryStatus = "Full"
+        mockIsland.batteryPercent = 100
+        root.stage = 9
+        root.wait = 0
+        return
+      }
+      if (root.stage === 9) {
+        if (root.wait < 2) return
+        root.check(home.batteryState === "full", "full state derived")
+        root.check(home.batteryTone === "positive", "full battery uses the positive tone")
         root.finish()
       }
     }
@@ -2223,7 +2315,7 @@ Item {
 }
 `
 
-test('Home battery entry opens System from a known battery and hides when unknown',
+test('Home idle output and battery state tones use real Island actions',
   { skip: SKIP_REASON || false, timeout: 30000 }, async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'island-home-battery-'))
     let sway = null
@@ -2238,6 +2330,8 @@ test('Home battery entry opens System from a known battery and hides when unknow
       assert.equal(probes.DONE, true, 'HomeView probe did not finish')
       assert.equal(result.failures, 0, 'HomeView checks failed: ' + JSON.stringify(result.failed))
       assert.deepEqual(result.opened, ['system'], 'click opens System page only')
+      assert.ok(result.audioRefresh >= 1, 'output control refreshes the real sink list')
+      assert.equal(result.audioSet, 1, 'output choice reaches setAudioSink')
     } finally {
       if (sway) await stopSway(sway)
       fs.rmSync(tmp, { recursive: true, force: true })

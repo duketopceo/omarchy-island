@@ -65,13 +65,14 @@ function _duration(seconds) {
 
 function activity(model, now) {
   if (!model.seen || !(now < model.until))
-    return { id: "charging", active: false, priority: PRIORITY, text: "", glyph: "", card: "" }
+    return { id: "charging", active: false, priority: PRIORITY, text: "", glyph: "", card: "", status: "" }
   var text = model.capacity + "%"
   var card = text
   if (model.timeToFull > 0) card = text + " · " + _duration(model.timeToFull) + " to full"
   return {
     id: "charging", active: true, priority: PRIORITY, text: text,
-    glyph: GLYPHS.charging, card: card, level: model.capacity / 100, until: model.until
+    glyph: GLYPHS.charging, card: card, level: model.capacity / 100,
+    until: model.until, status: model.status
   }
 }
 

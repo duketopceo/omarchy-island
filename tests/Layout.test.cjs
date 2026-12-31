@@ -55,15 +55,14 @@ test('Home sits on one 4 px grid with exact column and band edges', () => {
   assert.equal(Layout.home.bodyY + Layout.home.bodyH + Layout.home.bottomPad, 224)
 })
 
-test('Home calendar and idle panel fill the same body height on grid', () => {
+test('Home calendar and idle output stay on the same body grid', () => {
   const h = Layout.home
   assert.equal(h.eventsY + Layout.stackHeight(3, h.eventH, 0), h.bodyH)
   assert.equal(h.calMonthW + h.weekCellW * 7, h.calW)
-  assert.equal(h.idleGridY + Layout.stackHeight(2, h.tileH, h.tileGap), h.bodyH)
+  assert.equal(h.playerControlsY + h.outputH + h.idleBottomGap, h.bodyH)
   assert.equal(h.artY * 2 + h.art, h.bodyH)
   assert.equal(h.playerControlsY + 32, h.art)
   assert.equal(Layout.homeColumns(h.width).mainW - (h.art + h.artGap), 304)
-  assert.equal((Layout.homeColumns(h.width).mainW - h.tileGap) / 2, 212)
 })
 
 test('Messages uses the utility inset and exact two-column rhythm', () => {

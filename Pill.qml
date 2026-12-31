@@ -402,6 +402,8 @@ Item {
     visible: pill.aid === "charging" || pill.aid === "battery"
     anchors.fill: parent
     title: pill.aid === "battery" ? (pill.topActivity ? String(pill.topActivity.card || "Battery") : "Battery") : "Charging"
+    status: pill.aid === "charging" ? "Charging"
+      : (pill.topActivity && pill.topActivity.status ? String(pill.topActivity.status) : "Discharging")
     level: pill.topActivity ? Number(pill.topActivity.level) || (parseFloat(pill.topActivity.text) || 0) / 100 : 0
     percentText: pill.topActivity ? String(pill.topActivity.text || "") : ""
     theme: pill.theme

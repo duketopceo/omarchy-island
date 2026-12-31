@@ -22,7 +22,7 @@ Scope {
   readonly property bool known: src.model.seen
   readonly property var activity: src.enabled
     ? Charging.activity(src.model, src.now)
-    : ({ id: "charging", active: false, priority: Charging.PRIORITY, text: "", glyph: "", card: "" })
+    : ({ id: "charging", active: false, priority: Charging.PRIORITY, text: "", glyph: "", card: "", status: "" })
   readonly property string base: "/sys/class/power_supply/" + src.battery + "/"
 
   // Raw time_to_full_now text, read once per plug-in. The kernel refuses that

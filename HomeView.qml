@@ -1,8 +1,9 @@
 import QtQuick 6.11
 import "Layout.js" as Layout
+import "Battery.js" as Battery
 
 // Boring Notch's wide Home, rebuilt for Omarchy: header shortcuts, the real
-// media controls/opt-in lyrics (or real quick actions when idle), and a
+// media controls/opt-in lyrics (or the live output control when idle), and a
 // CalendarHomePanel column fed by CalendarSource. Every control either calls
 // a live Island action or is disabled; there are no decorative buttons and no
 // invented lyrics or favourites.
@@ -52,9 +53,30 @@ Item {
     ? Math.max(0, Math.min(1, (Number(view.island.batteryPercent) || 0) / 100)) : 0
   readonly property int batteryPercent: view.batteryOk
     ? Math.round(Math.max(0, Math.min(100, Number(view.island.batteryPercent) || 0))) : 0
-  readonly property string batteryState: view.island ? String(view.island.batteryStatus || "") : ""
-  readonly property color batteryFill: view.batteryState === "Charging" ? view.t.positive
-    : (view.batteryPercent <= 20 ? view.t.urgent : view.t.text)
+  readonly property string batteryStatus: view.island ? String(view.island.batteryStatus || "") : ""
+  readonly property string batteryState: Battery.state(view.batteryStatus, view.batteryPercent)
+  readonly property string batteryTone: Battery.tone(view.batteryState)
+  readonly property bool batteryCharging: view.batteryState === "charging"
+  readonly property color batteryFill: view.batteryTone === "positive" ? view.t.positive
+    : view.batteryTone === "warning" ? view.t.warning
+    : view.batteryTone === "urgent" ? view.t.urgent : view.t.text
+  readonly property color batteryBorderColor: view.batteryTone === "neutral"
+    ? view.t.border : view.batteryFill
+
+  readonly property var audioSinks: view.island && Array.isArray(view.island.audioSinks)
+    ? view.island.audioSinks : []
+  readonly property var currentSink: {
+    for (var i = 0; i < view.audioSinks.length; i++) {
+      if (view.audioSinks[i] && view.audioSinks[i].current === true) return view.audioSinks[i]
+    }
+    return null
+  }
+  readonly property string outputLabel: view.currentSink && view.currentSink.label
+    ? String(view.currentSink.label) : "Choose output"
+  readonly property string outputIconName: {
+    var kind = view.currentSink ? String(view.currentSink.outputKind || "") : ""
+    return kind === "headphones" || kind === "headset" ? "headphones" : "volume"
+  }
 
   readonly property string titleText: view.hasMedia
     ? String(view.activity.card || view.activity.text || view.activity.identity || "Unknown title") : ""
@@ -85,13 +107,21 @@ Item {
   property bool pickerOpen: false
 
   onActivityChanged: if (!view.hasMedia) view.pickerOpen = false
-  onVisibleChanged: if (!view.visible) view.pickerOpen = false
-  onPickerOpenChanged: {
-    if (view.pickerOpen && view.island) view.island.refreshAudio()
+  onVisibleChanged: {
+    if (!view.visible) {
+      view.pickerOpen = false
+      return
+    }
+    if (!view.hasMedia) view.refreshAudio()
   }
+  onHasMediaChanged: if (!view.hasMedia && view.visible) view.refreshAudio()
+  onPickerOpenChanged: if (view.pickerOpen) view.refreshAudio()
 
+  function refreshAudio() {
+    if (view.island && typeof view.island.refreshAudio === "function") view.island.refreshAudio()
+  }
   function chooseSink(name) {
-    if (view.island) view.island.setAudioSink(name)
+    if (view.island && typeof view.island.setAudioSink === "function") view.island.setAudioSink(name)
     view.pickerOpen = false
   }
   function toggleRecord() {
@@ -254,7 +284,7 @@ Item {
         id: battery
         objectName: "homeBattery"
         visible: view.batteryOk
-        width: batteryPct.implicitWidth + 6 + 28
+        width: batteryRow.implicitWidth + 3
         height: view.actionH
 
         MouseArea {
@@ -266,46 +296,59 @@ Item {
           onClicked: view.openPage("system")
         }
 
-        Face {
-          id: batteryPct
+        Row {
+          id: batteryRow
           anchors.left: parent.left
           anchors.verticalCenter: parent.verticalCenter
-          text: view.batteryPercent + "%"
-          color: view.t.text
-          font.pixelSize: Math.round(12 * t.fontScale)
-          font.weight: Font.Medium
-          font.features: ({ "tnum": 1 })
-        }
-        Rectangle {
-          id: batteryShell
-          anchors.left: batteryPct.right
-          anchors.leftMargin: 6
-          anchors.verticalCenter: parent.verticalCenter
-          width: 24; height: 12; radius: 3.5
-          color: "transparent"
-          border.width: 1.2
-          border.color: view.batteryState === "Charging" ? view.t.positive : view.t.border
-          Rectangle {
-            x: 2
+          spacing: 6
+
+          NotchIcon {
+            theme: view.theme
+            visible: view.batteryCharging
+            width: visible ? 11 : 0
+            height: 13
             anchors.verticalCenter: parent.verticalCenter
-            width: Math.max(0, (batteryShell.width - 4) * view.batteryFraction)
-            height: batteryShell.height - 4
-            radius: 1.6
-            visible: width > 0
+            name: "bolt"
+            color: view.batteryTone === "positive" ? view.t.positive : view.batteryFill
+          }
+          Face {
+            id: batteryPct
+            anchors.verticalCenter: parent.verticalCenter
+            text: view.batteryPercent + "%"
             color: view.batteryFill
+            font.pixelSize: Math.round(12 * t.fontScale)
+            font.weight: Font.Medium
+            font.features: ({ "tnum": 1 })
           }
           Rectangle {
-            x: 26.5
+            id: batteryShell
             anchors.verticalCenter: parent.verticalCenter
-            width: 2; height: 4; radius: 1
-            color: batteryShell.border.color
+            width: 24; height: 12; radius: 3.5
+            color: view.t.hover
+            border.width: 1.2
+            border.color: view.batteryBorderColor
+            Rectangle {
+              x: 2
+              anchors.verticalCenter: parent.verticalCenter
+              width: Math.max(0, (batteryShell.width - 4) * view.batteryFraction)
+              height: batteryShell.height - 4
+              radius: 1.6
+              visible: width > 0
+              color: view.batteryFill
+            }
+            Rectangle {
+              x: 26.5
+              anchors.verticalCenter: parent.verticalCenter
+              width: 2; height: 4; radius: 1
+              color: view.batteryBorderColor
+            }
           }
         }
       }
     }
   }
 
-  // ---- left column: real player, or real quick actions when idle ----
+  // ---- left column: real player, or the live output control when idle ----
   Item {
     id: musicPanel
     objectName: "homeMusicPanel"
@@ -443,109 +486,83 @@ Item {
       id: idlePanel
       anchors.fill: parent
       visible: !view.hasMedia
+      readonly property real copyX: Layout.home.art + Layout.home.artGap
+      readonly property real copyW: Math.max(0, musicPanel.width - copyX)
 
+      Rectangle {
+        x: 0; y: Layout.home.artY
+        width: Layout.home.art; height: Layout.home.art
+        radius: 18
+        color: view.t.hover
+        NotchIcon {
+          theme: view.theme
+          anchors.centerIn: parent
+          width: 30; height: 30
+          name: "headphones"
+          color: view.t.muted
+          opacity: 0.72
+        }
+      }
       Face {
-        x: 0; y: Layout.home.playerTitleY
+        x: idlePanel.copyX; y: Layout.home.artY
+        width: idlePanel.copyW
         text: "Nothing playing"
         color: view.t.text
         font.pixelSize: Math.round(15 * t.fontScale)
         font.weight: Font.DemiBold
+        elide: Text.ElideRight
       }
       Face {
-        x: 0; y: Layout.home.playerArtistY
-        text: "Quick actions"
+        x: idlePanel.copyX; y: Layout.home.artY + 24
+        width: idlePanel.copyW
+        text: "Play something to control it here"
         color: view.t.muted
         font.pixelSize: Math.round(11 * t.fontScale)
         font.weight: Font.Normal
+        elide: Text.ElideRight
       }
-
-      Grid {
-        id: quickGrid
-        x: 0
-        y: Layout.home.idleGridY
-        columns: 2
-        columnSpacing: Layout.home.tileGap
-        rowSpacing: Layout.home.tileGap
-        width: musicPanel.width
-        readonly property real tileW: (musicPanel.width - Layout.home.tileGap) / 2
-
-        DnButton {
+      DnButton {
+        id: homeOutputButton
+        objectName: "homeOutputButton"
         theme: view.theme
-          width: quickGrid.tileW
-          height: Layout.home.tileH; radius: 12
-          fillColor: view.t.hover
-          hoverColor: view.t.selected
-          pressColor: view.t.pressed
-          onClicked: view.openPage("timer")
-          Row {
-            anchors.centerIn: parent
-            spacing: 8
-            NotchIcon { width: 18; height: 18; name: "timer"; color: view.t.warning; anchors.verticalCenter: parent.verticalCenter; theme: view.theme }
-            Face { text: "Timer"; color: view.t.text; font.pixelSize: Math.round(12 * t.fontScale); font.weight: Font.Medium; anchors.verticalCenter: parent.verticalCenter }
-          }
+        x: idlePanel.copyX; y: Layout.home.playerControlsY
+        width: idlePanel.copyW; height: Layout.home.outputH
+        radius: 10
+        enabled: view.island !== null
+        fillColor: view.t.hover
+        hoverColor: view.t.selected
+        pressColor: view.t.pressed
+        onClicked: view.pickerOpen = true
+        NotchIcon {
+          theme: view.theme
+          x: 12
+          anchors.verticalCenter: parent.verticalCenter
+          width: 17; height: 17
+          name: view.outputIconName
+          color: view.t.text
+          opacity: 0.78
         }
-        DnButton {
-        theme: view.theme
-          width: quickGrid.tileW
-          height: Layout.home.tileH; radius: 12
-          enabled: view.rec || view.canRecord
-          fillColor: view.t.hover
-          hoverColor: view.t.selected
-          pressColor: view.t.pressed
-          onClicked: view.toggleRecord()
-          Row {
-            anchors.centerIn: parent
-            spacing: 8
-            NotchIcon {
-              theme: view.theme
-              visible: !view.rec
-              width: 16; height: 16; name: "record"; color: view.t.urgent; anchors.verticalCenter: parent.verticalCenter
-            }
-            Rectangle {
-              visible: view.rec
-              width: 11; height: 11; radius: 2.5; color: view.t.urgent; anchors.verticalCenter: parent.verticalCenter
-            }
-            Face {
-              text: view.rec ? "Stop REC" : "Record"
-              color: view.rec ? view.t.urgent : view.t.text
-              font.pixelSize: Math.round(12 * t.fontScale); font.weight: Font.Medium; anchors.verticalCenter: parent.verticalCenter
-            }
-          }
+        Face {
+          id: outputCaption
+          x: 38
+          anchors.verticalCenter: parent.verticalCenter
+          text: "Output"
+          color: view.t.muted
+          font.pixelSize: Math.round(11 * t.fontScale)
+          font.weight: Font.Medium
         }
-        DnButton {
-        theme: view.theme
-          width: quickGrid.tileW
-          height: Layout.home.tileH; radius: 12
-          enabled: view.messagesOk
-          fillColor: view.t.hover
-          hoverColor: view.t.selected
-          pressColor: view.t.pressed
-          onClicked: view.openPage("messages")
-          Row {
-            anchors.centerIn: parent
-            spacing: 8
-            NotchIcon { width: 18; height: 18; name: "messages"; color: view.t.text; anchors.verticalCenter: parent.verticalCenter; theme: view.theme }
-            Face {
-              text: view.unread > 0 ? "Messages · " + view.unread : "Messages"
-              color: view.t.text; font.pixelSize: Math.round(12 * t.fontScale); font.weight: Font.Medium; anchors.verticalCenter: parent.verticalCenter
-            }
-          }
-        }
-        DnButton {
-        theme: view.theme
-          width: quickGrid.tileW
-          height: Layout.home.tileH; radius: 12
-          enabled: view.shelfOk
-          fillColor: view.t.hover
-          hoverColor: view.t.selected
-          pressColor: view.t.pressed
-          onClicked: view.openPage("shelf")
-          Row {
-            anchors.centerIn: parent
-            spacing: 8
-            NotchIcon { width: 18; height: 18; name: "shelf"; color: view.t.text; anchors.verticalCenter: parent.verticalCenter; theme: view.theme }
-            Face { text: "Shelf"; color: view.t.text; font.pixelSize: Math.round(12 * t.fontScale); font.weight: Font.Medium; anchors.verticalCenter: parent.verticalCenter }
-          }
+        Face {
+          anchors.left: outputCaption.right
+          anchors.leftMargin: 8
+          anchors.right: parent.right
+          anchors.rightMargin: 12
+          anchors.verticalCenter: parent.verticalCenter
+          horizontalAlignment: Text.AlignRight
+          text: view.outputLabel
+          color: view.currentSink ? view.t.text : view.t.muted
+          font.pixelSize: Math.round(12 * t.fontScale)
+          font.weight: Font.Medium
+          elide: Text.ElideRight
         }
       }
     }
@@ -623,7 +640,7 @@ Item {
         width: pickList.width
         spacing: Layout.home.pickerRowGap
         Repeater {
-          model: view.island ? view.island.audioSinks : []
+          model: view.audioSinks
           DnButton {
             id: sinkRow
             theme: view.theme
@@ -655,7 +672,7 @@ Item {
           }
         }
         Face {
-          visible: !view.island || view.island.audioSinks.length === 0
+          visible: view.audioSinks.length === 0
           width: parent.width; height: Layout.home.pickerRowH
           verticalAlignment: Text.AlignVCenter
           text: "No audio outputs found"

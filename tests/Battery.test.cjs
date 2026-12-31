@@ -1,0 +1,42 @@
+'use strict'
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const Battery = require('../Battery.js')
+
+test('battery state precedence covers charging, full, low, critical and unknown', () => {
+  assert.equal(Battery.state('Charging', 5), 'charging')
+  assert.equal(Battery.state('Full', 80), 'full')
+  assert.equal(Battery.state('Discharging', 100), 'full')
+  assert.equal(Battery.state('Not charging', 80), 'notcharging')
+  assert.equal(Battery.state('Not charging', 20), 'low')
+  assert.equal(Battery.state('Charging', 10), 'charging')
+  assert.equal(Battery.state('Discharging', 10), 'critical')
+  assert.equal(Battery.state('Discharging', 80), 'discharging')
+  assert.equal(Battery.state('', 80), 'unknown')
+})
+
+test('battery status normalization tolerates case, spaces and firmware spellings', () => {
+  assert.equal(Battery.normalizeStatus(' charging '), 'charging')
+  assert.equal(Battery.normalizeStatus('Not charging'), 'notcharging')
+  assert.equal(Battery.normalizeStatus('NOT CHARGING'), 'notcharging')
+  assert.equal(Battery.normalizeStatus('Discharging'), 'discharging')
+  assert.equal(Battery.normalizeStatus('Full'), 'full')
+  assert.equal(Battery.normalizeStatus('Unknown'), '')
+  assert.equal(Battery.state('Not charging', '85'), 'notcharging')
+  assert.equal(Battery.state('Discharging', 'not-a-number'), 'critical')
+  assert.equal(Battery.state('Discharging', 150), 'full')
+  assert.equal(Battery.state('Discharging', -5), 'critical')
+})
+
+test('battery tones map states to distinct theme roles and labels', () => {
+  assert.equal(Battery.tone('charging'), 'positive')
+  assert.equal(Battery.tone('full'), 'positive')
+  assert.equal(Battery.tone('notcharging'), 'warning')
+  assert.equal(Battery.tone('low'), 'warning')
+  assert.equal(Battery.tone('critical'), 'urgent')
+  assert.equal(Battery.tone('discharging'), 'neutral')
+  assert.equal(Battery.tone('unknown'), 'neutral')
+  assert.equal(Battery.label('notcharging'), 'Not charging')
+  assert.equal(Battery.label('charging'), 'Charging')
+  assert.equal(Battery.label('critical'), 'Critical battery')
+})

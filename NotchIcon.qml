@@ -68,6 +68,10 @@ Canvas {
       ctx.lineTo(5.3, 11.3); ctx.lineTo(2.8, 11.3); ctx.closePath(); ctx.fill()
     } else if (n === "record") {
       ctx.beginPath(); ctx.arc(12, 12, 5.4, 0, Math.PI * 2); ctx.fill()
+    } else if (n === "bolt") {
+      ctx.beginPath(); ctx.moveTo(13.4, 2.8); ctx.lineTo(6.4, 13.1)
+      ctx.lineTo(11.6, 13.1); ctx.lineTo(10.4, 21.2)
+      ctx.lineTo(17.6, 10.7); ctx.lineTo(12.4, 10.7); ctx.closePath(); ctx.fill()
     } else if (n === "calendar") {
       rr(3.5, 5, 17, 15.5, 3); ctx.stroke()
       ctx.beginPath(); ctx.moveTo(3.5, 10); ctx.lineTo(20.5, 10)

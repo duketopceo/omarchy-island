@@ -20,6 +20,7 @@ test('first reading is a baseline and a plug-in edge shows a six-second notice',
   assert.equal(a.active, true)
   assert.equal(a.text, '41%')
   assert.equal(a.card, '41% · 1h 30m to full')
+  assert.equal(a.status, 'Charging')
   assert.equal(model.until, 2000 + Charging.NOTICE_MS)
   assert.equal(Charging.activity(model, model.until).active, false)
 })
