@@ -369,6 +369,10 @@ and the System Controls section explains that the HUD is unavailable.
 
 While active, volume, mute and brightness HUDs accept pointer drag, wheel steps,
 keyboard Left/Down/Right/Up steps and `M` mute; Escape cancels a pending write.
+The HUD hangs below the notch as a narrow centered lobe that hugs its row,
+rather than leaving empty black wings under the full pill. Unmuted volume picks
+its icon from the active output: speakers, headphones, headset, Bluetooth,
+display, USB or line out. Mute keeps the muted-volume glyph.
 Rapid drag updates merge into the latest target. One write per kind is in
 flight at a time, stale echoes are suppressed while a write or read-back is
 pending, and the actual level is re-read after completion. A failed write keeps
@@ -386,6 +390,8 @@ Omarchy's payload rules: default 1200 ms duration, zero duration stays open
 until closed, invalid JSON is rejected, and progress clamps to its maximum.
 Native feedback renders in the Island even when `hud` is off.
 
+`Osd.js` preserves the payload's `audioSink`; Island uses the tracked default
+PipeWire sink metadata, or the named sink, to choose the matching output icon.
 Native payloads never change the hardware control baseline. When interactive
 HUD is enabled, dragging, wheel stepping or muting while native volume or
 brightness feedback is visible converts it to the local interactive HUD, so it
@@ -532,10 +538,6 @@ intentional, not hidden placeholders:
   the headless suite. Live validation covers built-in preview and release.
 - **HUD mute:** volume and brightness writes were exercised live. Mute writes
   remain covered by the headless suite.
-- **Native OSD audio port icon:** the bridge ignores the payload's `audioSink`.
-  Omarchy swaps to the headphone glyph for volume on a headphone port; Island
-  keeps the normal volume glyph. Other native icon, message, progress and
-  duration fields are rendered.
 - **VPN scope:** no Tailscale authentication/login flow, no exit-node
   selection, no NordVPN account setup, no duration inferred from observation
   time, and no `sudo` or privilege-escalation commands.

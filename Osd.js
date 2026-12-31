@@ -127,6 +127,7 @@ function parse(text, now) {
     level: level,
     pct: pct,
     message: message,
+    audioSink: String(p.audioSink || ""),
     duration: duration,
     until: until
   }

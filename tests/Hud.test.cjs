@@ -2,6 +2,7 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const Hud = require('../Hud.js')
+const Audio = require('../Audio.js')
 
 test('HUD is effective only with the setting on and omarchy.osd disabled', () => {
   assert.equal(Hud.effective({ hud: true }, { disabledPlugins: ['omarchy.osd'] }), true)
@@ -131,4 +132,34 @@ test('manual dismissal converts native progress into an interactive local flash'
   assert.equal(Hud.activity(model, 1500 + Hud.FLASH_MS).active, false)
   const idle = Hud.initial()
   assert.equal(Hud.dismissNative(idle, 1500), idle)
+})
+
+
+test('local volume uses the active output icon and mute keeps volume-off', () => {
+  let model = Hud.step(Hud.initial(), { kind: 'volume', value: 0.4, muted: false }, 1000)
+  model = Hud.step(model, { kind: 'volume', value: 0.6, muted: false }, 2000)
+  const phones = Audio.outputIcon('headphones')
+  const a = Hud.activity(model, 2000, phones)
+  assert.equal(a.outputKind, 'headphones')
+  assert.equal(a.icon, 'headphones')
+  assert.equal(a.glyph, phones.glyph)
+  const muted = Hud.activity(model, 2000, Audio.outputIcon('headset'))
+  assert.notEqual(muted.icon, 'volume-off')
+  assert.equal(Hud.activity(Hud.step(model, { kind: 'volume', value: 0.6, muted: true }, 2500), 2500, Audio.outputIcon('headset')).icon, 'volume-off')
+})
+
+test('native volume adopts output icon only while unmuted and leaves brightness alone', () => {
+  const p = Osd.parse(JSON.stringify({ icon: 'volume-high', value: '57', audioSink: 'headphone-sink' }), 1000)
+  const model = Hud.showNative(Hud.initial(), p, 1000)
+  const headset = Audio.outputIcon('headset')
+  const a = Hud.activity(model, 1100, headset)
+  assert.equal(a.outputKind, 'headset')
+  assert.equal(a.glyph, headset.glyph)
+  assert.equal(a.icon, 'headset')
+  const muted = Osd.parse(JSON.stringify({ icon: 'volume-muted', value: '0' }), 1000)
+  const ma = Hud.activity(Hud.showNative(Hud.initial(), muted, 1000), 1100, headset)
+  assert.equal(ma.icon, 'volume-off')
+  const bright = Osd.parse(JSON.stringify({ icon: 'brightness', value: '70' }), 1000)
+  const ba = Hud.activity(Hud.showNative(Hud.initial(), bright, 1000), 1100, headset)
+  assert.equal(ba.icon, 'brightness')
 })

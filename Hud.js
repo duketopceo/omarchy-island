@@ -149,13 +149,32 @@ function step(model, reading, now) {
   return _with(model, reading.kind, record, now + FLASH_MS)
 }
 
-function activity(model, now) {
+function _outputFor(outputIcon) {
+  if (!outputIcon || typeof outputIcon !== "object") return null
+  if (!outputIcon.glyph) return null
+  return {
+    kind: String(outputIcon.kind || "speakers"),
+    iconName: String(outputIcon.iconName || "volume"),
+    glyph: String(outputIcon.glyph)
+  }
+}
+
+// `outputIcon` is Audio.outputIcon(kind) for the active sink. It overrides only
+// an unmuted volume glyph; mute always keeps the volume-off symbol, and
+// brightness/native non-volume feedback are untouched.
+function activity(model, now, outputIcon) {
+  var output = _outputFor(outputIcon)
   if (_nativeActive(model, now)) {
     var n = model.native
     var label = n.message !== "" ? n.message : (n.hasProgress ? n.pct + "%" : String(n.glyph || " "))
+    var nativeOutput = output && n.kind === "volume" && n.muted !== true &&
+      n.iconName !== "volume-off" ? output : null
     return {
       id: "hud", active: true, priority: PRIORITY, kind: n.kind, until: n.until,
-      native: true, glyph: String(n.glyph || ""), icon: String(n.iconName || ""),
+      native: true,
+      glyph: nativeOutput ? nativeOutput.glyph : String(n.glyph || ""),
+      icon: nativeOutput ? nativeOutput.iconName : String(n.iconName || ""),
+      outputKind: nativeOutput ? nativeOutput.kind : "",
       hasProgress: n.hasProgress === true, level: Number(n.level) || 0,
       text: label === "" ? " " : label,
       message: String(n.message || ""),
@@ -197,8 +216,9 @@ function activity(model, now) {
   base.message = base.text
   base.card = "Volume " + v.pct + "%"
   base.level = Math.min(1, v.value)
-  base.glyph = GLYPHS.volume
-  base.icon = "volume"
+  base.glyph = output ? output.glyph : GLYPHS.volume
+  base.icon = output ? output.iconName : "volume"
+  base.outputKind = output ? output.kind : "speakers"
   return base
 }
 

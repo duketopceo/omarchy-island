@@ -48,6 +48,7 @@ Item {
     : (pill.hudKind === "brightness" ? String(pill.hud.brightnessError || "")
       : (pill.hudKind === "volume" ? String(pill.hud.volumeError || "") : ""))
   readonly property string hudActualText: pill.topActivity ? String(pill.topActivity.text || "") : ""
+  readonly property string hudErrorTextValue: (pill.hudActualText !== "" ? pill.hudActualText + " \u00b7 " : "") + pill.hudError
   readonly property real dropHeight: Math.max(0, pill.height - pill.bandHeight)
   readonly property real hudCenterY: pill.bandHeight + pill.dropHeight / 2
   readonly property bool hudLocalIcon: pill.hudTop && !pill.hudNative && pill.hudError === ""
@@ -57,20 +58,30 @@ Item {
     (pill.hudNative || pill.hudError === "")
   readonly property bool hudMessageShown: pill.hudNative && !pill.hudHasBar && pill.hudMessage !== ""
   readonly property bool hudErrorShown: pill.hudTop && !pill.hudNative && pill.hudError !== ""
-  readonly property int hudIconSize: 18
+  readonly property int hudIconSize: 24
   readonly property int hudGap: 10
-  // A wide, thumb-friendly track centered under the notch. Narrow screens give
-  // up bar length before the icon or side inset collide.
-  readonly property int hudBarW: Math.max(44, Math.min(140, Math.round(pill.width - 60)))
-  readonly property real hudMessageMaxW: Math.max(0, pill.width - 32 -
+  // The lobe below the notch hugs its row (icon, bar or message) with a fixed
+  // padding. A wide track remains thumb-friendly on the cutout width, but
+  // narrow screens shorten the bar before the row can collide with the lobe.
+  readonly property real hudDropMaxW: Notch.hudDropMaxWidth(pill.width, pill.hasCutout)
+  readonly property int hudBarW: Math.max(44, Math.min(140,
+    Math.round(pill.hudDropMaxW - 2 * Notch.HUD_DROP_PAD -
+      (pill.hudIconShown ? pill.hudIconSize + pill.hudGap : 0))))
+  readonly property real hudMessageMaxW: Math.max(0, pill.hudDropMaxW - 2 * Notch.HUD_DROP_PAD -
     (pill.hudIconShown ? pill.hudIconSize + pill.hudGap : 0))
+  readonly property real hudTextPadW: Math.max(0, pill.hudDropMaxW - 2 * Notch.HUD_DROP_PAD)
   readonly property real hudMessageW: pill.hudMessageShown
-    ? Math.min(hudNativeText.implicitWidth, pill.hudMessageMaxW) : 0
+    ? Math.min(Math.ceil(hudMessageMeasure.implicitWidth), pill.hudMessageMaxW) : 0
+  readonly property real hudErrorW: pill.hudErrorShown
+    ? Math.min(Math.ceil(hudErrorMeasure.implicitWidth), pill.hudTextPadW) : 0
   readonly property real hudContentW: pill.hudBarShown
     ? (pill.hudIconShown ? pill.hudIconSize + pill.hudGap : 0) + pill.hudBarW
     : (pill.hudMessageShown
       ? (pill.hudIconShown ? pill.hudIconSize + pill.hudGap : 0) + pill.hudMessageW
       : (pill.hudIconShown ? pill.hudIconSize : 0))
+  readonly property real hudDropW: pill.hudErrorShown
+    ? Notch.hudDropWidth(pill.hudErrorW, pill.width, pill.hasCutout)
+    : Notch.hudDropWidth(pill.hudContentW, pill.width, pill.hasCutout)
   readonly property real hudContentX: Math.round((pill.width - pill.hudContentW) / 2)
   readonly property real hudIconX: pill.hudContentX
   readonly property real hudBarX: pill.hudContentX +
@@ -178,17 +189,27 @@ Item {
   }
 
   // ---- HUD: one centered row in the downward notch extension ----
-  NotchIcon {
-    visible: pill.hudLocalIcon
-    x: pill.hudIconX
-    y: Math.round(pill.hudCenterY - height / 2)
-    width: pill.hudIconSize; height: pill.hudIconSize
-    name: pill.topActivity && pill.topActivity.kind === "brightness" ? "brightness" : "volume"
-    color: "white"
+  // Native OSD and the local HUD share the drawn Icons.js set, including the
+  // output-specific speaker/headphone/headset/Bluetooth glyph chosen in Hud.js.
+  // Invisible copies measure natural text width without the visible label's
+  // width or elision affecting the result.
+  Face {
+    id: hudMessageMeasure
+    visible: false
+    text: pill.hudMessage
+    font.pixelSize: 13
+    font.weight: Font.Medium
+  }
+  Face {
+    id: hudErrorMeasure
+    visible: false
+    text: pill.hudErrorTextValue
+    font.pixelSize: 11
+    font.weight: Font.Medium
   }
   Icon {
     objectName: "hudNativeIcon"
-    visible: pill.hudNativeIcon
+    visible: pill.hudIconShown
     x: pill.hudIconX
     y: Math.round(pill.hudCenterY - height / 2)
     size: pill.hudIconSize
@@ -212,13 +233,14 @@ Item {
     verticalAlignment: Text.AlignVCenter
   }
   Face {
+    id: hudErrorText
     objectName: "hudErrorText"
     visible: pill.hudErrorShown
-    x: 16
+    x: Math.round((pill.width - pill.hudDropW) / 2) + Notch.HUD_DROP_PAD
     y: Math.round(pill.hudCenterY - height / 2)
-    width: Math.max(0, pill.width - 32)
+    width: Math.max(0, pill.hudDropW - 2 * Notch.HUD_DROP_PAD)
     height: 20
-    text: (pill.hudActualText !== "" ? pill.hudActualText + " \u00b7 " : "") + pill.hudError
+    text: pill.hudErrorTextValue
     color: "#ff8080"
     font.pixelSize: 11
     font.weight: Font.Medium

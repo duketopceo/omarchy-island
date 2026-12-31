@@ -18,7 +18,23 @@ var INNER_PAD = 10
 var MEDIA_CLUSTER_W = 22 + 4 + (6 * 2.1 + 5 * 1.8)
 var IDLE_MEDIA_EAR = Math.ceil(MEDIA_CLUSTER_W + TRAIL_PAD + INNER_PAD)
 // HUD feedback drops below the physical notch instead of widening the ears.
+// The top band keeps the compact width; only this centered lobe follows the
+// HUD content width (icon + bar/message), leaving no empty black wings.
 var HUD_DROP_H = 24
+var HUD_DROP_PAD = 16
+var HUD_DROP_MIN_W = 56
+var HUD_DROP_MAX_W = 236
+
+function hudDropMaxWidth(pillWidth, hasCutout) {
+  return Math.max(0, Math.min(HUD_DROP_MAX_W,
+    num(pillWidth) - (hasCutout ? 0 : 16)))
+}
+
+function hudDropWidth(contentWidth, pillWidth, hasCutout) {
+  var maxW = hudDropMaxWidth(pillWidth, hasCutout)
+  var wanted = Math.max(HUD_DROP_MIN_W, Math.round(num(contentWidth) + 2 * HUD_DROP_PAD))
+  return Math.max(0, Math.min(maxW, wanted))
+}
 
 function clampScreen(w, g, opts) {
   var sw = num(opts && opts.screenWidth)
@@ -95,6 +111,8 @@ function expanded(g, surface, opts) {
 if (typeof module !== "undefined") module.exports = {
   baseWidth: baseWidth, baseHeight: baseHeight, compact: compact, expanded: expanded, SURFACES: SURFACES,
   HOME_W: HOME_W, HOME_EXTRA_H: HOME_EXTRA_H, HUD_DROP_H: HUD_DROP_H,
+  HUD_DROP_PAD: HUD_DROP_PAD, HUD_DROP_MIN_W: HUD_DROP_MIN_W, HUD_DROP_MAX_W: HUD_DROP_MAX_W,
+  hudDropMaxWidth: hudDropMaxWidth, hudDropWidth: hudDropWidth,
   TRAIL_PAD: TRAIL_PAD, INNER_PAD: INNER_PAD,
   MEDIA_CLUSTER_W: MEDIA_CLUSTER_W, IDLE_MEDIA_EAR: IDLE_MEDIA_EAR
 }

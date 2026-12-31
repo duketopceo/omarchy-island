@@ -77,3 +77,20 @@ test('Shelf uses the same inset, control height and scroll gutter', () => {
   assert.equal(Layout.stackHeight(4, Layout.shelf.rowH, Layout.shelf.gap), 248)
   assert.equal(Layout.shelf.emptyH, Layout.messages.emptyH)
 })
+
+
+test('HUD lobe follows its row width instead of leaving empty wings', () => {
+  assert.equal(Notch.HUD_DROP_PAD, 16)
+  assert.equal(Notch.HUD_DROP_MAX_W, 236)
+  const band = 334
+  // Icon 20 + gap 10 + max bar 140 = 170; both side pads add 32.
+  assert.equal(Notch.hudDropWidth(170, band, true), 202)
+  assert.equal(Notch.hudDropWidth(20, band, true), 56)
+  assert.equal(Notch.hudDropWidth(130, band, true), 162)
+  assert.equal(Notch.hudDropWidth(300, band, true), 236)
+  assert.equal(Notch.hudDropMaxWidth(band, true), 236)
+  assert.equal(Notch.hudDropMaxWidth(220, false), 204)
+  // The lobe never widens the compact band or exceeds its own notchless pill.
+  assert.ok(Notch.hudDropWidth(300, band, true) < Notch.compact({ hasCutout: true, cameraWidth: 186, compactHeight: 32 }, { kind: 'hud' }).width)
+  assert.equal(Notch.hudDropWidth(300, 220, false), 204)
+})

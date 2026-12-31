@@ -20,6 +20,7 @@ test('native volume progress payload matches Omarchy progress semantics', () => 
   assert.equal(p.until, 2200)
   assert.equal(p.iconName, 'volume')
   assert.equal(p.iconKey, 'volume-high')
+  assert.equal(p.audioSink, '')
 })
 
 test('native payload clamps progress, defaults max, and accepts explicit duration', () => {
@@ -86,4 +87,13 @@ test('zero duration stays open and invalid payloads are rejected', () => {
   assert.equal(Osd.parse('not json', 6000), null)
   assert.equal(Osd.parse('[]', 6000), null)
   assert.equal(Osd.parse('null', 6000), null)
+})
+
+
+test('native payload preserves audioSink for output-specific HUD icons', () => {
+  const p = Osd.parse(JSON.stringify({
+    icon: 'volume-high', value: '57',
+    audioSink: 'alsa_output.platform-sound.HiFi__Headphones__sink'
+  }), 1000)
+  assert.equal(p.audioSink, 'alsa_output.platform-sound.HiFi__Headphones__sink')
 })

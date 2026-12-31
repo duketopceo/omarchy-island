@@ -2,6 +2,7 @@ import QtQuick 6.11
 import Quickshell
 import Quickshell.Io
 import Quickshell.Services.Pipewire
+import "Audio.js" as Audio
 import "Hud.js" as Hud
 import "Osd.js" as Osd
 import "SystemControls.js" as Controls
@@ -30,7 +31,31 @@ Scope {
 
   property var model: Hud.initial()
   property real now: Date.now()
-  readonly property var activity: Hud.activity(src.model, src.now)
+
+  // The default output is tracked even while the local HUD is off, because
+  // native Omarchy OSD volume feedback still needs its output type. PipeWire
+  // device metadata distinguishes speakers, headphones, headsets and docks.
+  readonly property var defaultSink: Pipewire.defaultAudioSink
+  readonly property string defaultSinkName: String(src.defaultSink && src.defaultSink.name || "")
+  readonly property string defaultOutputKind: {
+    var sink = src.defaultSink
+    var props = sink && sink.properties ? sink.properties : ({})
+    return Audio.outputKind(src.defaultSinkName, {
+      icon: String(props["device.icon_name"] || ""),
+      label: String(props["device.description"] || (sink && sink.description) || ""),
+      profile: String(props["device.profile.description"] || props["device.profile.name"] || ""),
+      nick: String(props["node.nick"] || props["media.name"] || ""),
+      formFactor: String(props["device.form_factor"] || "")
+    })
+  }
+  readonly property string nativeSinkName: src.model && src.model.native
+    ? String(src.model.native.audioSink || "") : ""
+  readonly property string volumeOutputKind: src.nativeSinkName !== "" &&
+    src.nativeSinkName !== src.defaultSinkName
+    ? Audio.outputKind(src.nativeSinkName, ({}))
+    : src.defaultOutputKind
+  readonly property var outputIcon: Audio.outputIcon(src.volumeOutputKind)
+  readonly property var activity: Hud.activity(src.model, src.now, src.outputIcon)
   readonly property bool nativeOsdOpen: !!(src.model && src.model.nativeShowing === true &&
     src.model.native && src.now < src.model.native.until)
 
@@ -425,6 +450,8 @@ Scope {
     }
   }
 
+  PwObjectTracker { objects: src.defaultSink ? [src.defaultSink] : [] }
+
   // Redraw once the active local flash or native OSD has run out.
   Timer {
     id: expire
@@ -550,8 +577,6 @@ Scope {
       function audioReady() {
         return readers.audio !== null && readers.sink !== null && readers.sink.ready === true
       }
-
-      PwObjectTracker { objects: readers.sink ? [readers.sink] : [] }
 
       function readVolume() {
         if (!readers.audio || !readers.sink.ready) return

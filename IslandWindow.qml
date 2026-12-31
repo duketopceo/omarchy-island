@@ -755,7 +755,13 @@ PanelWindow {
         // cutout and the body is the same black, so it merges into the notch.
         Shape {
           id: outline
-          readonly property var g: Outline.build(body.width, body.height, body.topR, body.bottomR, body.shoulder)
+          objectName: "islandOutline"
+          readonly property bool hudDrop: win.slot === "pill" && win.layout.top &&
+            String(win.layout.top.id || "") === "hud"
+          readonly property var g: outline.hudDrop
+            ? Outline.drop(body.width, body.height, body.topR, body.bottomR, body.shoulder,
+                           pill.bandHeight, pill.hudDropW)
+            : Outline.build(body.width, body.height, body.topR, body.bottomR, body.shoulder)
           readonly property string fillPath: Outline.svg(outline.g.fill)
           x: 0
           y: 0

@@ -525,9 +525,15 @@ Item {
     for (var i = 0; i < root.audioSinks.length; i++) if (root.audioSinks[i].name === name) known = true
     if (!known) return "unknown"
     root.audioDefault = String(name)
-    root.audioSinks = Audio.parseSinks(JSON.stringify(root.audioSinks.map(function(s) {
-      return { name: s.name, description: s.label, properties: { "device.icon_name": s.icon } }
-    })), name)
+    var updated = []
+    for (var j = 0; j < root.audioSinks.length; j++) {
+      var s = root.audioSinks[j]
+      updated.push({
+        name: s.name, label: s.label, icon: s.icon, outputKind: s.outputKind,
+        current: s.name === name, effect: s.effect
+      })
+    }
+    root.audioSinks = updated
     audioSetProc.command = [root.helperDir + "/island-audio", "--set", String(name)]
     audioSetProc.running = true
     return "ok"

@@ -60,6 +60,48 @@ function build(width, height, topR, bottomR, shoulder) {
            inset: side, shoulder: s, fill: fill, rim: fill }
 }
 
+// HUD keeps the full-width top band (clock and the merged Omarchy bar) but
+// hangs only a centered lobe below bandHeight. The lobe width follows its
+// content instead of leaving empty black wings under the notch.
+// The lobe joins the band with a small concave fillet and ends in the same
+// rounded bottom corners as the compact notch.
+function drop(width, height, topR, bottomR, shoulder, bandHeight, dropWidth) {
+  var w = _n(width), h = _n(height)
+  var tr = Math.min(_n(topR), w / 2, h)
+  var raw = shoulder === undefined ? 1 : Number(shoulder)
+  var s = isFinite(raw) ? Math.max(0, Math.min(1, raw)) : 1
+  var topEdge = tr * (1 - s)
+  var side = tr * s
+  var bh = Math.max(tr, Math.min(h, _n(bandHeight)))
+  var dw = Math.max(0, Math.min(w, _n(dropWidth)))
+  if (bh >= h || dw <= 0) return build(w, h, tr, _n(bottomR), s)
+  var br = Math.min(_n(bottomR), dw / 2, h - bh)
+  var fillet = Math.min(4, (h - bh) / 4, (dw - 2 * br) / 2)
+  var x0 = (w - dw) / 2
+  var x1 = x0 + dw
+  var fill = [
+    _m(topEdge, 0),
+    _l(w - topEdge, 0),
+    _q(w - topEdge, 0, w - side, 0, w - side, tr),
+    _l(w - side, bh),
+    _l(x1 + fillet, bh),
+    _q(x1 + fillet, bh, x1, bh, x1, bh + fillet),
+    _l(x1, h - br),
+    _q(x1, h - br, x1, h, x1 - br, h),
+    _l(x0 + br, h),
+    _q(x0 + br, h, x0, h, x0, h - br),
+    _l(x0, bh + fillet),
+    _q(x0, bh + fillet, x0, bh, x0 - fillet, bh),
+    _l(side, bh),
+    _l(side, tr),
+    _q(side, tr, side, 0, topEdge, 0),
+    { t: "Z" }
+  ]
+  return { width: w, height: h, topR: tr, bottomR: br, radius: Math.max(tr, br),
+           inset: side, shoulder: s, bandHeight: bh, dropWidth: dw,
+           lobeX: x0, lobeY: bh, fillet: fillet, fill: fill, rim: fill }
+}
+
 function _num(v) { return String(Math.round(v * 1000) / 1000) }
 
 // SVG path data for a segment list, for QtQuick.Shapes PathSvg.
@@ -76,5 +118,5 @@ function svg(segs) {
 
 if (typeof module !== "undefined") module.exports = {
   CLOSED_TOP: CLOSED_TOP, CLOSED_BOTTOM: CLOSED_BOTTOM, OPEN_TOP: OPEN_TOP, OPEN_BOTTOM: OPEN_BOTTOM,
-  build: build, svg: svg
+  build: build, drop: drop, svg: svg
 }

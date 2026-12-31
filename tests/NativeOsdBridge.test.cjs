@@ -130,6 +130,7 @@ import QtQuick 6.11
 import Quickshell
 import Quickshell.Io
 import qs.Commons as Commons
+import "Audio.js" as Audio
 
 Item {
   id: root
@@ -228,7 +229,8 @@ Item {
         Commons.Style.reduceMotion = true
         var payload = JSON.stringify({
           icon: "volume-high", message: "", value: "57", max: "100",
-          progressText: "57%", duration: "2200"
+          progressText: "57%", duration: "2200",
+          audioSink: "alsa_output.platform-sound.HiFi__Headphones__sink"
         })
         root.check(bridge.open("{broken") === false, "invalid payload is rejected before queueing")
         root.check(bridge.hasPending === false, "invalid payload stays out of the queue")
@@ -261,7 +263,10 @@ Item {
         root.check(top.hasProgress === true, "volume payload draws progress")
         root.check(top.level === 0.56 || top.level === 0.57, "progress level follows payload")
         root.check(top.text === "57%", "volume readout is 57 percent")
-        root.check(top.icon === "volume", "volume icon maps to the drawn volume icon")
+        root.check(top.icon === "headphones", "headphone sink maps to the headphones icon")
+        root.check(top.outputKind === "headphones", "headphone sink output kind is preserved")
+        root.check(top.glyph === Audio.outputIcon("headphones").glyph,
+          "headphone sink uses the drawn headphones glyph")
         root.check(String(top.glyph || "").length > 0, "volume glyph is present")
         root.check(pill !== null, "pill found")
         root.check(pill && pill.hudNative === true, "pill sees native HUD")
@@ -278,7 +283,18 @@ Item {
         root.check(drag && drag.enabled === false, "drag is disabled while HUD setting is off")
         root.check(pill && pill.dropHeight === 24 && pill.height === pill.bandHeight + 24,
           "native HUD drops 24px below the notch")
+        root.check(pill && pill.hudDropW === 204 && pill.hudDropW < pill.width,
+          "native HUD drop lobe hugs its icon and bar")
         root.check(root.win.want.h === pill.height, "body target matches the dropped HUD height")
+        var outline = root.byName(root.win.contentItem, "islandOutline")
+        root.check(outline && outline.g && outline.g.dropWidth === pill.hudDropW,
+          "outline lobe matches the content-width drop")
+        root.check(outline && outline.g && outline.g.bandHeight === pill.bandHeight,
+          "outline keeps the full top band")
+        var lobeLeft = pill ? (pill.width - pill.hudDropW) / 2 : 0
+        var lobeRight = pill ? lobeLeft + pill.hudDropW : 0
+        root.check(outline && outline.g && Math.abs(outline.g.lobeX - lobeLeft) <= 1,
+          "outline lobe is centered under the notch")
         var iconPos = icon ? icon.mapToItem(pill, 0, 0) : null
         var barPos = bar ? bar.mapToItem(pill, 0, 0) : null
         root.check(iconPos && iconPos.y >= pill.bandHeight,
@@ -287,6 +303,9 @@ Item {
           "native progress bar sits in the drop row below the notch")
         root.check(iconPos && barPos && iconPos.x + icon.width <= barPos.x,
           "native icon precedes the bar in one row")
+        root.check(iconPos && iconPos.x >= lobeLeft, "native icon fits inside the lobe")
+        root.check(barPos && barPos.x + bar.width <= lobeRight,
+          "native bar fits inside the lobe")
         var rowLeft = Math.min(iconPos.x, barPos.x)
         var rowRight = Math.max(iconPos.x + icon.width, barPos.x + bar.width)
         root.check(Math.abs((rowLeft + rowRight) / 2 - pill.width / 2) <= 1,
@@ -349,8 +368,14 @@ Item {
         root.check(bar3 && bar3.visible === false, "message-only payload hides the bar")
         root.check(msg3 && msg3.visible === true, "message text is visible")
         root.check(msg3 && msg3.text === "Paused · Song", "message text content matches")
-        root.check(msg3 && pill && msg3.x >= 16 && msg3.x + msg3.width <= pill.width - 16 + 1,
-          "message fits inside the drop row inset")
+        var msgLobeLeft = pill ? (pill.width - pill.hudDropW) / 2 : 0
+        var msgLobeRight = pill ? msgLobeLeft + pill.hudDropW : 0
+        root.check(pill && pill.hudDropW < pill.width, "message drop lobe hugs its content")
+        root.check(msg3 && msg3.width > 0, "message has a measured width")
+        root.check(msg3 && pill && msg3.x >= msgLobeLeft && msg3.x + msg3.width <= msgLobeRight,
+          "message fits inside the narrow lobe")
+        root.check(icon3 && pill && icon3.x >= msgLobeLeft && icon3.x + icon3.width <= msgLobeRight,
+          "message icon fits inside the narrow lobe")
         root.check(icon3 && msg3 && pill && msg3.y >= pill.bandHeight,
           "message text sits in the drop row below the notch")
         var msgLeft = Math.min(icon3.x, msg3.x)
@@ -361,7 +386,8 @@ Item {
           opened: bridge.opened, top: top,
           iconVisible: icon3 ? icon3.visible : null, barVisible: bar3 ? bar3.visible : null,
           msgVisible: msg3 ? msg3.visible : null, msgText: msg3 ? msg3.text : null,
-          msgWidth: msg3 ? msg3.width : null, pillWidth: pill ? pill.width : null
+          msgWidth: msg3 ? msg3.width : null, pillWidth: pill ? pill.width : null,
+          dropW: pill ? pill.hudDropW : null
         })
         var closed = bridge.close()
         root.check(closed === true, "close returns true with service present")
@@ -398,6 +424,10 @@ Item {
         root.check(msg5 && msg5.visible === false, "empty message hides text")
         root.check(icon5 && pill && icon5.y >= pill.bandHeight,
           "icon-only HUD sits in the drop row")
+        root.check(pill && pill.hudDropW === 56, "icon-only HUD uses a compact lobe")
+        root.check(icon5 && pill && icon5.x >= (pill.width - pill.hudDropW) / 2 &&
+          icon5.x + icon5.width <= (pill.width + pill.hudDropW) / 2,
+          "icon-only glyph fits inside the compact lobe")
         root.check(icon5 && pill && Math.abs(icon5.x + icon5.width / 2 - pill.width / 2) <= 1,
           "icon-only HUD centers under the notch")
         root.probe("ICON_ONLY", {

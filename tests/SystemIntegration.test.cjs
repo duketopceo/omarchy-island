@@ -1691,6 +1691,15 @@ Item {
       root.check(errFace !== null && String(errFace.text).indexOf("70%") >= 0 &&
         String(errFace.text).indexOf("Audio write denied") >= 0,
         "Pill error text combines actual 70 and error: " + (errFace ? errFace.text : "missing"))
+      root.check(root.pill.hudDropW < root.pill.width,
+        "Pill error uses a narrow content-fit drop lobe")
+      var errLobeLeft = (root.pill.width - root.pill.hudDropW) / 2
+      var errLobeRight = errLobeLeft + root.pill.hudDropW
+      root.check(errFace !== null && errFace.x >= errLobeLeft &&
+        errFace.x + errFace.width <= errLobeRight,
+        "Pill error fits inside the narrow lobe")
+      root.check(errFace !== null && errFace.y >= root.pill.bandHeight,
+        "Pill error sits in the drop row below the notch")
       root.check(root.logLines(wpLogView).length >= root.wpFailLogBase + 2,
         "failed write logged plus readback got " + root.logLines(wpLogView).length +
         " base " + root.wpFailLogBase)
