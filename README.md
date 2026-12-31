@@ -483,21 +483,31 @@ presentation including `cardSurface`, window geometry, DND state (`on`, `known`,
 `section`, `drivesEnabled`, `vpnEnabled`, `drivesActive`, `drivesWatching`,
 `vpnActive`, `vpnPolling`), alert queue count and dismissed count.
 
+## Live hardware smoke
+
+Validated on `omarchy-max` on 2026-12-30 in an isolated headless Quickshell,
+not the live shell process. The built-in FaceTime HD camera produced live
+frames at 1760 x 1328 and released cleanly. HUD volume and brightness writes
+read back through PipeWire and sysfs, with original levels restored. The Stats
+page rendered live CPU, memory and battery values, and cleared its snapshot and
+series when leaving the section.
+
 ## Remaining omissions
 
 This build integrates the shared core surfaces through U11. These limits are
 intentional, not hidden placeholders:
 
-- **Camera:** the isolated headless suite verifies lifecycle with an empty
-  device fixture and cannot prove live frames on this host. Run the camera
-  mirror compatibility check and an explicit live-device smoke test before
-  treating live preview as validated. The UI never shows a placeholder preview
-  when no real camera is available, and it never snapshots, records or retains
-  frames.
-- **Live hardware/provider smoke:** drives, VPN, battery/stats and HUD were
-  validated against fake helpers in temp directories, not the live machine.
-  Real mount/eject, Tailscale/NordVPN connection and audio/brightness writes
-  require an explicit live smoke with restoration.
+- **Drives:** no removable drive is attached, so real mount/eject was not
+  exercised live. Those actions remain covered only by the headless suite.
+- **VPN:** status reads are implemented. Live Tailscale/NordVPN connection
+  changes were not exercised, to avoid disrupting the active session.
+- **Power profiles:** this host reports a placeholder backend. The UI shows the
+  current profile and hides switches, so real profile switching was not
+  exercised live.
+- **Camera error paths:** device removal and player errors remain covered by
+  the headless suite. Live validation covers built-in preview and release.
+- **HUD mute:** volume and brightness writes were exercised live. Mute writes
+  remain covered by the headless suite.
 - **VPN scope:** no Tailscale authentication/login flow, no exit-node
   selection, no NordVPN account setup, no duration inferred from observation
   time, and no `sudo` or privilege-escalation commands.
