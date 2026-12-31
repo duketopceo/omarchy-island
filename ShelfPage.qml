@@ -13,6 +13,8 @@ import "Shelf.js" as Shelf
 // or saves anything optimistically and shows the helper's busy/error state.
 FocusScope {
   id: page
+  property var theme: null
+  readonly property var t: theme ? theme.popups : defaultTheme.popups
 
   property var island: null
   property int maxRows: 0
@@ -25,6 +27,7 @@ FocusScope {
   readonly property int toolbarGap: Layout.shelf.gap
   readonly property int toolbarTotal: page.toolbarH + page.toolbarGap
   readonly property var rows: page.island ? page.island.shelfRows : []
+  Theme { id: defaultTheme }
 
   readonly property bool busy: page.island ? page.island.shelfBusy === true : false
   readonly property bool loading: page.island ? page.island.shelfLoading === true : false
@@ -275,17 +278,17 @@ FocusScope {
     width: actionLabel.implicitWidth + Layout.shelf.actionPad * 2
     height: Layout.shelf.actionH
     radius: 8
-    fillColor: action.danger ? Qt.rgba(1, 0.27, 0.23, 0.13) : Qt.rgba(1, 1, 1, 0.08)
-    hoverColor: action.danger ? Qt.rgba(1, 0.27, 0.23, 0.22) : Qt.rgba(1, 1, 1, 0.14)
-    pressColor: action.danger ? Qt.rgba(1, 0.27, 0.23, 0.3) : Qt.rgba(1, 1, 1, 0.2)
+    theme: page.theme
+    fillColor: action.danger ? action.t.selected : action.t.hover
+    hoverColor: action.danger ? action.t.selected : action.t.hover
+    pressColor: action.t.pressed
 
     Face {
       id: actionLabel
       anchors.centerIn: parent
       text: action.label
-      color: action.danger ? "#ff7a70" : "white"
-      opacity: action.danger ? 0.95 : 0.82
-      font.pixelSize: 11
+      color: action.danger ? action.t.urgent : action.t.text
+      font.pixelSize: Math.round(11 * t.fontScale)
       font.weight: Font.DemiBold
     }
   }
@@ -351,9 +354,8 @@ FocusScope {
           : page.error !== "" ? page.error
           : page.selectedCount > 0 ? page.selectedCount + " selected"
           : page.rows.length + (page.rows.length === 1 ? " file" : " files")
-        color: page.error !== "" && !page.loading && !page.busy ? "#ff7a70" : "white"
-        opacity: page.error !== "" && !page.loading && !page.busy ? 0.92 : 0.56
-        font.pixelSize: 11
+        color: page.error !== "" && !page.loading && !page.busy ? page.t.urgent : page.t.muted
+        font.pixelSize: Math.round(11 * t.fontScale)
         font.weight: Font.Medium
         elide: Text.ElideRight
       }
@@ -398,8 +400,8 @@ FocusScope {
           radius: 12
           z: dragGhost.canDrag ? 10 : 0
           color: page.isSelected(cell.modelData.path)
-            ? Qt.rgba(1, 1, 1, 0.14)
-            : (rowArea.containsMouse ? Qt.rgba(1, 1, 1, 0.09) : Qt.rgba(1, 1, 1, 0.06))
+            ? page.t.selected
+            : (rowArea.containsMouse ? page.t.hover : "transparent")
 
           MouseArea {
             id: rowArea
@@ -465,15 +467,14 @@ FocusScope {
             radius: 7
             color: "transparent"
             border.width: 1
-            border.color: Qt.rgba(1, 1, 1, 0.28)
+            border.color: page.isSelected(cell.modelData.path) ? page.t.accent : page.t.border
 
             Rectangle {
               anchors.centerIn: parent
               width: 8
               height: 8
               radius: 4
-              color: "white"
-              opacity: 0.92
+              color: page.t.accentText
               visible: page.isSelected(cell.modelData.path)
             }
           }
@@ -489,18 +490,16 @@ FocusScope {
             Face {
               width: parent.width
               text: cell.modelData.name
-              color: "white"
-              opacity: 0.94
-              font.pixelSize: 12
+              color: page.t.text
+              font.pixelSize: Math.round(12 * t.fontScale)
               font.weight: Font.DemiBold
               elide: Text.ElideRight
             }
             Face {
               width: parent.width
               text: cell.modelData.dir
-              color: "white"
-              opacity: 0.46
-              font.pixelSize: 10
+              color: page.t.muted
+              font.pixelSize: Math.round(10 * t.fontScale)
               font.weight: Font.Medium
               elide: Text.ElideRight
             }
@@ -545,7 +544,7 @@ FocusScope {
             radius: parent.radius
             color: "transparent"
             border.width: 1
-            border.color: Qt.rgba(1, 1, 1, 0.3)
+            border.color: page.t.focus
             visible: page.activeIndex === cell.index
             z: 2
           }
@@ -555,9 +554,9 @@ FocusScope {
             width: 100
             height: 28
             radius: 9
-            color: "#26262a"
+            color: page.t.surface
             border.width: 1
-            border.color: Qt.rgba(1, 1, 1, 0.24)
+            border.color: page.t.divider
             visible: dragGhost.canDrag
             z: 20
 
@@ -589,9 +588,8 @@ FocusScope {
               anchors.verticalCenter: parent.verticalCenter
               text: dragGhost.payload.paths.length > 1
                 ? dragGhost.payload.paths.length + " files" : cell.modelData.name
-              color: "white"
-              opacity: 0.92
-              font.pixelSize: 11
+              color: page.t.text
+              font.pixelSize: Math.round(11 * t.fontScale)
               font.weight: Font.DemiBold
               elide: Text.ElideRight
             }
@@ -608,10 +606,11 @@ FocusScope {
     radius: Layout.shelf.scrollW / 2
     height: Math.round(flick.height * flick.height / Math.max(1, flick.contentHeight))
     y: flick.y + (page.maxScroll > 0 ? Math.round((flick.height - height) * flick.contentY / page.maxScroll) : 0)
-    color: Qt.rgba(1, 1, 1, 0.28)
+    color: page.t.border
   }
 
   EmptyState {
+    theme: page.theme
     visible: page.rows.length === 0 && !page.loading && page.error === ""
     width: parent.width
     height: page.emptyH
@@ -631,28 +630,26 @@ FocusScope {
       spacing: 6
 
       NotchIcon {
+        theme: page.theme
         anchors.horizontalCenter: parent.horizontalCenter
         width: 24
         height: 24
         name: "shelf"
-        color: "white"
-        opacity: 0.34
+        color: page.t.muted
       }
       Face {
         anchors.horizontalCenter: parent.horizontalCenter
         text: "Shelf unavailable"
-        color: "white"
-        opacity: 0.9
-        font.pixelSize: 13
+        color: page.t.text
+        font.pixelSize: Math.round(13 * t.fontScale)
         font.weight: Font.DemiBold
       }
       Face {
         width: parent.width
         horizontalAlignment: Text.AlignHCenter
         text: page.error
-        color: "#ff7a70"
-        opacity: 0.92
-        font.pixelSize: 11
+        color: page.t.urgent
+        font.pixelSize: Math.round(11 * t.fontScale)
         font.weight: Font.Medium
         wrapMode: Text.Wrap
         maximumLineCount: 2
@@ -676,14 +673,19 @@ FocusScope {
     Face {
       anchors.centerIn: parent
       text: "Loading shelf..."
-      color: "white"
-      opacity: 0.56
-      font.pixelSize: 11
+      color: page.t.muted
+      font.pixelSize: Math.round(11 * t.fontScale)
       font.weight: Font.Medium
     }
   }
 
   // Menu backdrop: closes the menu before any row under it sees the click.
+  Rectangle {
+    anchors.fill: parent
+    visible: page.menuOpen
+    color: page.t.scrim
+    z: 39
+  }
   MouseArea {
     anchors.fill: parent
     visible: page.menuOpen
@@ -694,6 +696,7 @@ FocusScope {
 
   ShelfContextMenu {
     id: contextMenu
+    theme: page.theme
     visible: page.menuOpen
     z: 50
     preferredX: page.menuX

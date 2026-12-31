@@ -8,7 +8,7 @@ function baseWidth(g) {
   return 88
 }
 
-function baseHeight(g) { return Math.max(26, num(g.compactHeight)) }
+function baseHeight(g) { return Math.max(0, num(g.compactHeight)) }
 
 // Compact content padding. The right ear matches DynamicNotch's 16 px
 // trailing inset; the 10 px inner cushion keeps the media cluster off the
@@ -89,10 +89,15 @@ function expanded(g, surface, opts) {
   var o = opts || {}
   var s = SURFACES[surface] || SURFACES.home
   var sw = num(o.screenWidth)
+  var expandedBase = num(g.expandedHeight) > 0 ? num(g.expandedHeight) : baseHeight(g)
   if (surface === "home") {
+    var homeW = sw > 0 ? Math.max(0, Math.min(HOME_W, sw - 16)) : HOME_W
+    // Narrow screens stack the calendar below the player and quick actions.
+    // The 156 px extension fits the second 144 px row plus a 12 px gap.
+    var narrowExtraH = homeW < 640 ? 156 : 0
     return {
-      width: sw > 0 ? Math.max(0, Math.min(HOME_W, sw - 16)) : HOME_W,
-      height: baseHeight(g) + s.extraH,
+      width: homeW,
+      height: expandedBase + s.extraH + narrowExtraH,
       top: s.top, bottom: s.bottom
     }
   }
@@ -103,7 +108,7 @@ function expanded(g, surface, opts) {
   }
   return {
     width: clampScreen(baseWidth(g) + s.extraW, g, o),
-    height: baseHeight(g) + s.extraH,
+    height: expandedBase + s.extraH,
     top: s.top, bottom: s.bottom
   }
 }

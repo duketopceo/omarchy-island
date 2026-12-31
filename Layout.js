@@ -92,12 +92,25 @@ function evenColumnWidth(total, cols, gap) {
 }
 
 function homeColumns(width) {
-  var mainW = width - home.pad * 2 - home.calW - home.colGap
+  if (width > 0 && width < 640) {
+    var mainW = Math.max(0, width - home.pad * 2)
+    return {
+      stacked: true,
+      mainX: home.pad,
+      mainW: mainW,
+      calendarX: Math.round((width - home.calW) / 2),
+      calendarW: home.calW,
+      calendarGap: 12
+    }
+  }
+  var wideMainW = width - home.pad * 2 - home.calW - home.colGap
   return {
+    stacked: false,
     mainX: home.pad,
-    mainW: mainW,
-    calendarX: home.pad + mainW + home.colGap,
-    calendarW: home.calW
+    mainW: wideMainW,
+    calendarX: home.pad + wideMainW + home.colGap,
+    calendarW: home.calW,
+    calendarGap: 0
   }
 }
 

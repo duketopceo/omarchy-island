@@ -9,6 +9,7 @@ const { spawn, spawnSync } = require('node:child_process')
 
 const ROOT = path.join(__dirname, '..')
 const QML_FILES = [
+  'Theme.qml',
   'SystemPage.qml',
   'SystemStatsSource.qml',
   'DrivesSource.qml',
@@ -23,6 +24,7 @@ const QML_FILES = [
   'EmptyState.qml'
 ]
 const JS_FILES = [
+  'Theme.js',
   'SystemControls.js',
   'SystemStats.js',
   'Drives.js',

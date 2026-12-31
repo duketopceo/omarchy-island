@@ -18,15 +18,26 @@ function _num(v) {
   return isFinite(n) ? n : 0
 }
 
-function windowSize(g) {
-  return { width: _num(g.card.width) + 2 * CARD_SLOP, height: _num(g.card.height) + CARD_SLOP }
+// Display-bounded window size. Without bounds the legacy card+slop size is
+// retained; with bounds both dimensions cap to the display.
+function windowSize(g, display) {
+  var width = _num(g.card.width) + 2 * CARD_SLOP
+  var height = _num(g.card.height) + CARD_SLOP
+  if (display) {
+    var dw = _num(display.width)
+    var dh = _num(display.height)
+    if (dw > 0) width = Math.min(width, Math.max(0, dw))
+    if (dh > 0) height = Math.min(height, Math.max(0, dh))
+  }
+  return { width: Math.max(0, width), height: Math.max(0, height) }
 }
 
 function _clip(r, w) {
-  var x = Math.max(0, r.x)
-  var right = Math.min(w.width, r.x + r.width)
-  var bottom = Math.min(w.height, r.y + r.height)
-  return { x: x, y: 0, width: Math.max(0, right - x), height: Math.max(0, bottom) }
+  var x = Math.max(0, Math.floor(r.x))
+  var y = Math.max(0, Math.floor(r.y))
+  var right = Math.min(w.width, Math.floor(r.x + r.width))
+  var bottom = Math.min(w.height, Math.floor(r.y + r.height))
+  return { x: x, y: y, width: Math.max(0, right - x), height: Math.max(0, bottom - y) }
 }
 
 // zone: "pill" | "card" (Hover.zoneFor). Hot-zone rectangle including slop.
@@ -34,19 +45,22 @@ function _clip(r, w) {
 // then follows its width.
 // cardHeight (optional, card only): the committed card height when the open
 // card is shorter than the window's full card height.
-function rect(zone, g, target, cardHeight, cardWidth) {
-  var w = windowSize(g)
+function rect(zone, g, target, cardHeight, cardWidth, display) {
+  var w = windowSize(g, display)
   if (zone === "card") {
     var h = cardHeight > 0 ? Math.min(_num(cardHeight), g.card.height) : g.card.height
     var cw = cardWidth > 0 ? Math.min(_num(cardWidth), g.card.width) : g.card.width
-    return _clip({ x: (w.width - cw) / 2 - CARD_SLOP, y: 0,
+    var cardBodyX = Math.floor((w.width - cw) / 2)
+    return _clip({ x: cardBodyX - CARD_SLOP, y: 0,
                    width: cw + 2 * CARD_SLOP, height: h + CARD_SLOP }, w)
   }
   if (target) {
-    return _clip({ x: (w.width - target.width) / 2 - PILL_SLOP, y: 0,
+    var pillX = Math.floor((w.width - target.width) / 2)
+    return _clip({ x: pillX - PILL_SLOP, y: 0,
                    width: target.width + 2 * PILL_SLOP, height: target.height + PILL_SLOP }, w)
   }
-  return _clip({ x: (w.width - g.compactWidth) / 2 - PILL_SLOP, y: 0,
+  var idleX = Math.floor((w.width - g.compactWidth) / 2)
+  return _clip({ x: idleX - PILL_SLOP, y: 0,
                  width: g.compactWidth + 2 * PILL_SLOP, height: g.compactHeight + PILL_SLOP }, w)
 }
 

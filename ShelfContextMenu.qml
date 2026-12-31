@@ -6,6 +6,8 @@ import QtQuick 6.11
 // clamped inside the page so a single-row card never clips the menu.
 Item {
   id: menu
+  property var theme: null
+  readonly property var t: theme ? theme.popups : defaultTheme.popups
 
   property real preferredX: 0
   property real preferredY: 0
@@ -27,6 +29,7 @@ Item {
   readonly property int itemH: 22
   readonly property int itemGap: 2
   readonly property int menuW: 176
+  Theme { id: defaultTheme }
 
   width: menuW
   height: column.implicitHeight + pad * 2
@@ -36,9 +39,9 @@ Item {
   Rectangle {
     anchors.fill: parent
     radius: 11
-    color: "#1c1c1f"
+    color: menu.t.surface
     border.width: 1
-    border.color: Qt.rgba(1, 1, 1, 0.14)
+    border.color: menu.t.border
   }
 
   Column {
@@ -49,24 +52,28 @@ Item {
     spacing: menu.itemGap
 
     ShelfMenuItem {
+      theme: menu.theme
       visible: menu.canOpen
       enabled: menu.actionsEnabled && menu.canOpen
       label: menu.selectedCount > 1 ? "Open " + menu.selectedCount + " Files" : "Open"
       onClicked: menu.openRequested()
     }
     ShelfMenuItem {
+      theme: menu.theme
       visible: menu.canReveal
       enabled: menu.actionsEnabled && menu.canReveal
       label: "Reveal in Folder"
       onClicked: menu.revealRequested()
     }
     ShelfMenuItem {
+      theme: menu.theme
       visible: menu.canCopy
       enabled: menu.actionsEnabled && menu.canCopy
       label: menu.selectedCount > 1 ? "Copy " + menu.selectedCount + " Paths" : "Copy Path"
       onClicked: menu.copyRequested()
     }
     ShelfMenuItem {
+      theme: menu.theme
       visible: menu.canRemove
       enabled: menu.actionsEnabled && menu.canRemove
       label: menu.selectedCount > 1 ? "Remove " + menu.selectedCount : "Remove"

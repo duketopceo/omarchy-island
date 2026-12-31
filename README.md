@@ -1,10 +1,11 @@
 # Island
 
-A MacBook-style notch for Omarchy. One black body sits over the built-in camera
-cutout, shows live activity in its ears, and opens a wide Boring-style Home on
-hover or click. Home carries the real player with opt-in lyrics, the calendar
-column, reminders entry, shortcuts, battery and Blip messages. Timer, screen
-recording, Messages, Shelf, Calendar, Reminders and Settings are real surfaces
+A MacBook-style notch for Omarchy. Each display gets one centered Island that
+follows the live Omarchy theme. On a built-in camera cutout, opaque black is
+reserved for the physical bridge; ears, cards, alerts and HUDs use theme
+surfaces. Home carries the real player with opt-in lyrics, the calendar column,
+reminders entry, shortcuts, battery and Blip messages. Timer, screen recording,
+Messages, Shelf, Calendar, Reminders, System and Settings are real surfaces
 behind it.
 
 Version 0.9.0. This is clean-room QML for Omarchy. Boring Notch and DynamicNotch
@@ -39,35 +40,63 @@ Backups live outside the plugin directory:
 `~/Downloads/claude/island-backup-0.8.0/` and
 `~/Downloads/claude/island-backup-0.9.0-pre-home/`.
 
-## Shape and motion
+## Theme and surfaces
 
-- The compact body is flush with the top edge and centered at the screen's
-  true center. On the built-in notched display the camera cutout is 186 x 32
-  logical px.
-- Idle and media use 334 px compact width on the built-in panel: the cutout
-  plus ears holding the clock, date or artwork and equalizer. Right content
-  keeps a 16 px trailing inset. Other activities grow the ears from the same
-  cutout, clamped in `Notch.js`. A screen with no cutout gets a capsule.
+- All chrome colors come from the live Omarchy `Commons.Color` palette.
+  `Color.loadColors` and `Color.loadShell` recolor open surfaces without a
+  Quickshell restart; timers, HUD expiry, animations and input state survive.
+- Roles map by surface: compact pill and HUD use `bar`, alerts use
+  `notifications`, cards and detached bubbles use `popups`. Missing
+  notification roles resolve from the theme base colors. Text, icons, focus
+  rings and essential boundaries are contrast-corrected before painting.
+- Translucent theme colors are composited over the opaque theme background.
+  Island has no blur parity in glassy or clear bar looks. It keeps the opaque
+  bar composite.
+- Opaque black is reserved for the physical camera bridge. It covers exactly
+  the logical cutout width and height, even when the bar is taller. Rotated
+  and notchless displays never get a bridge.
+- Artwork tint is limited to the expanded media accent. It is checked against
+  `popups` and falls back to the theme accent. Compact chrome never uses art
+  tint.
+- Shell font metrics scale chrome through the live theme; an open card keeps
+  its frozen bounds while text reflows inside them.
+
+## Displays and shape
+
+- Every connected display owns one window, centered in display-local
+  coordinates. Mixed scales and non-zero origins are handled independently.
+- The compact body is flush with the top edge. On a top bar its height equals
+  the bar's effective thickness. A matched cutout uses the larger of bar
+  thickness and physical cutout height. A side or bottom bar falls back to
+  32 logical pixels, except a cutout floor.
+- On the built-in notched display the camera cutout is 186 x 32 logical px.
+  Idle and media use a 334 px pill: the cutout plus ears for clock, date or
+  artwork and equalizer. Right content keeps a 16 px trailing inset. Other
+  activities grow the ears, clamped by `Notch.js`. A notchless display gets a
+  top-flat capsule.
 - Hover or click opens the body. Default hover delays are 300 ms open and
   100 ms close.
 - One primary activity drives the compact body. A second live activity gets a
-  detached 30 px capsule offset 8 px from the body (right, left or below,
-  whichever fits without overlap) with its minimal descriptor (`Activity.js`).
-  Clicking the bubble promotes that activity to primary and opens its surface
-  or page. The bubble hides while the card is open or the screen is
-  fullscreen.
+  detached capsule offset from the body with its minimal descriptor
+  (`Activity.js`). Clicking it promotes that activity and opens its surface or
+  page. It hides while the card is open or its display is fullscreen.
+- At most one display owns an open card and keyboard focus. Opening elsewhere
+  closes the previous card first. Alerts, HUDs and the detached bubble each
+  target one display: focused monitor, then pointer display, then first
+  connected. Disconnecting a target retargets once; card state is not moved.
+- Compact content mirrors across displays. Fullscreen suppresses only its own
+  display. Hotplug clears removed ownership and never replays consumed alerts.
 - **Home** is 720 x 224 inside the body. On a notched panel the body starts at
-  32 px compact height, so the card includes the inert camera band above its
-  content.
+  32 px. Below a 640 px card width, Home stacks the calendar under the player
+  and grows to 380 px overall. The narrow card stays inside the screen.
 - **Utility pages** are 640 px wide and 190–420 px tall, sized to content.
   Calendar and Reminders use a fixed 344 px card height; Shelf is measured
-  from its rows. Messages and Shelf use the
-  shared 4 px grid from `Layout.js`.
+  from its rows. Messages and Shelf use the shared 4 px grid from `Layout.js`.
 - **Timer setup** is 362 x 167, running Timer 372 x 92, and screen recording
   332 x 92 on the built-in panel. Each stays clamped to the screen width.
 - The compact body, alerts and card share one spring-driven outline.
   Interrupted motion continues from its current value and velocity.
-- The card and alerts hide while a real fullscreen window is on that screen.
+- The card and alerts hide while a real fullscreen window is on that display.
 - Card gestures: a horizontal swipe on a media surface skips next/previous
   only when the player advertises that capability; a downward swipe on the open
   card dismisses it. Sliders, scroll areas and controls claim their drag first,
@@ -123,9 +152,12 @@ open surface and has three regions under the notch band.
 
 ### Right: calendar
 
+- Below 640 px of card width, the calendar moves beneath the player and quick
+  actions, centered inside the same 24 px content inset. The card height grows
+  by 156 px so both 144 px rows and a 12 px gap fit without clipping.
 - The 216 x 144 column is `CalendarHomePanel`. It shows the selected short
   month and year, a week strip starting on Monday or Sunday from `weekStart`,
-  today in accent blue, and the selected day in a filled blue circle. Previous
+  today in the theme accent, and the selected day in an accent circle. Previous
   and next arrows browse weeks through `CalendarSource`; the calendar glyph
   opens the full Calendar page.
 - Clicking a day selects it and lists that day's events. Event rows use the
@@ -503,15 +535,18 @@ $QS ipc call island act screenrecording stop
 
 `act` rejects `seek` (seeking is card-only with the real drag position).
 Calendar join/dismiss also require a value and are invoked through card
-controls/internal actions, not the two-argument IPC handler. `state` reports
-state, page, chips, indicators, activities, timer, recording, audio sinks,
-battery, calendar (including weekStart, weekOffset, loading and error),
-reminder count/activity, shelf row count/busy/loading/loaded/error/persist/
-reverse, focusEvent, pill/card rectangles, detached bubble, gesture state,
-presentation including `cardSurface`, window geometry, DND state (`on`, `known`,
-`reason`, `available`, `error`), system page state (`available`, `live`,
-`section`, `drivesEnabled`, `vpnEnabled`, `drivesActive`, `drivesWatching`,
-`vpnActive`, `vpnPolling`), alert queue count and dismissed count.
+controls/internal actions, not the two-argument IPC handler. `state` remains an array with one object per display. It reports state, page,
+chips, indicators, activities, timer, recording, audio sinks, battery, calendar
+(including weekStart, weekOffset, loading and error), reminder count/activity,
+shelf row count/busy/loading/loaded/error/persist/reverse, focusEvent,
+pill/card rectangles, detached bubble, gesture state, presentation including
+`surface` and `cardSurface`, `notch` compact height and bridge rect,
+`display` bounds/scale/center, `owner`, `target` and `ipcTarget` flags, window
+geometry, DND state (`on`, `known`, `reason`, `available`, `error`), system
+page state (`available`, `live`, `section`, `drivesEnabled`, `vpnEnabled`,
+`drivesActive`, `drivesWatching`, `vpnActive`, `vpnPolling`), alert queue count
+and dismissed count. Target and owner flags are per display; the IPC-selected
+display carries `ipcTarget`.
 
 ## Live hardware smoke
 
@@ -557,10 +592,12 @@ node --test tests/*.test.cjs
 omarchy plugin validate .
 ```
 
-The Node suite covers pure modules and helpers: geometry/layout, pages,
-calendar week/day logic and DST/all-day windows, helper JSON/URL rules, audio,
-clock, Blip parsing, palette, recording, shelf, timer, HUD, System controls,
-System stats, drives, VPN, camera, charging, Bluetooth and privacy, plus the
+The Node suite covers pure modules and helpers: theme parsing/contrast/live
+palettes, shell bar thickness and opaque composite policy, per-display
+geometry and ownership/target state, geometry/layout, pages, calendar week/day
+logic and DST/all-day windows, helper JSON/URL rules, audio, clock, Blip
+parsing, recording, shelf, timer, HUD, System controls, System stats, drives,
+VPN, camera, charging, Bluetooth and privacy, plus the
 shared interaction model: `Activity.js` slot holding and bubble geometry,
 `Alert.js` queue/dismissal/DND rules, `Gesture.js` axis lock and capability
 gating, `Motion.js` animation scaling, cross-module Island integration scenarios,
@@ -575,7 +612,11 @@ watcher vs disabled snapshot, VPN polling vs disabled explicit Refresh,
 camera lifecycle/release, and OSD-gated disabled helpers. `NativeOsdBridge.test.cjs`
 adds isolated headless checks for the cloned panel, native payload rendering and
 duration, interactive HUD takeover on native feedback, and the real
-`PluginRegistry` clone resolve/restore path. All helper scripts
+`PluginRegistry` clone resolve/restore path. `ThemeLive.test.cjs` drives live
+theme and shell changes headlessly. `MultiDisplay.test.cjs` runs two headless
+outputs for origins, scale, single ownership, transient targets and hotplug.
+`WindowRender.test.cjs` renders dark, light, low-contrast, cutout, notchless,
+tall-bar, HUD, alert, card, control and narrow states offscreen. All helper scripts
 used by that file are fakes in temporary directories; no live shell, config,
 audio, drive, VPN or camera state is touched.
 `omarchy plugin validate` checks manifest shape only; it does not compile QML.
@@ -586,7 +627,7 @@ Runtime proof requires loading the plugin in Quickshell.
 - `Island.qml`, `IslandOsdBridge.qml`: service entry and cloned `omarchy.osd`
   panel entry; Island owns settings, sources, alerts, Blip, audio, timer,
   recording, lyrics/shelf/calendar/reminder/system wiring, global DND, HUD,
-  drives and VPN ownership, Focus activity, IPC.
+  drives and VPN ownership, Focus activity, multi-display state and IPC.
 - `IslandWindow.qml`: per-screen layer-shell window, one-body shape, input,
   motion, pointer hover rules, focus event, activity-to-System section routing
   and commit sizing.
@@ -610,6 +651,10 @@ Runtime proof requires loading the plugin in Quickshell.
   `SystemStatsSource.qml`, `DrivesSource.qml`, `VpnSource.qml`,
   `MediaSource.qml`, `DndSource.qml`, `PollSource.qml`: activity, DND, system
   and state sources.
+- `Theme.js`, `Theme.qml`, `LiveTheme.qml`: live semantic palettes, contrast
+  correction and shell font scaling.
+- `ShellBar.js`, `DisplayState.js`, `Geom.js`, `Notch.js`, `Zone.js`:
+  per-display geometry, bar alignment, camera bridge, ownership and targeting.
 - Pure ES5 modules for geometry, clock, motion, hover, presentation, pages,
   settings, calendar, reminders, activities, alerts, gestures, timer,
   recording, audio, palette, Blip, media, lyrics, shelf, System controls,

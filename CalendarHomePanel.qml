@@ -8,6 +8,8 @@ import "Calendar.js" as Calendar
 // state until the parent resets it.
 Item {
   id: page
+  property var theme: null
+  readonly property var t: theme ? theme.popups : defaultTheme.popups
 
   property var source: null
   property var island: null
@@ -15,7 +17,7 @@ Item {
   property var now: null
   property int weekStart: -1
   property bool hideAllDay: false
-  property color tint: "#0a84ff"
+  property color tint: page.t.accent
 
   // Internal navigation fallback when mounted with only fixture events.
   property int offset: 0
@@ -29,6 +31,8 @@ Item {
   signal calendarRequested()
   signal joinRequested(string url)
   signal dismissRequested(string key)
+
+  Theme { id: defaultTheme }
 
   readonly property var calSource: page.source ? page.source : (page.island && page.island.calendarSource ? page.island.calendarSource : null)
   readonly property var feed: Array.isArray(page.events) ? page.events : (page.calSource && Array.isArray(page.calSource.events) ? page.calSource.events : [])
@@ -160,6 +164,7 @@ Item {
           spacing: 0
 
           DnButton {
+            theme: page.theme
             width: 15
             height: 18
             radius: 6
@@ -168,9 +173,8 @@ Item {
             Face {
               anchors.centerIn: parent
               text: "‹"
-              color: "white"
-              opacity: 0.8
-              font.pixelSize: 14
+              color: page.t.muted
+              font.pixelSize: Math.round(14 * t.fontScale)
             }
           }
 
@@ -180,13 +184,14 @@ Item {
             horizontalAlignment: Text.AlignHCenter
             verticalAlignment: Text.AlignVCenter
             text: Calendar.monthShort(page.dayStart)
-            color: "white"
-            font.pixelSize: 14
+            color: page.t.text
+            font.pixelSize: Math.round(14 * t.fontScale)
             font.weight: Font.DemiBold
             textFormat: Text.PlainText
           }
 
           DnButton {
+            theme: page.theme
             width: 15
             height: 18
             radius: 6
@@ -195,9 +200,8 @@ Item {
             Face {
               anchors.centerIn: parent
               text: "›"
-              color: "white"
-              opacity: 0.8
-              font.pixelSize: 14
+              color: page.t.muted
+              font.pixelSize: Math.round(14 * t.fontScale)
             }
           }
         }
@@ -207,13 +211,13 @@ Item {
           y: 19
           width: 36
           text: Calendar.year(page.dayStart)
-          color: "white"
-          opacity: 0.6
-          font.pixelSize: 11
+          color: page.t.muted
+          font.pixelSize: Math.round(11 * t.fontScale)
           textFormat: Text.PlainText
         }
 
         DnButton {
+            theme: page.theme
           id: openCalendarButton
           x: 48
           y: 21
@@ -221,14 +225,15 @@ Item {
           height: 16
           radius: 6
           fillColor: "transparent"
-          hoverColor: Qt.rgba(1, 1, 1, 0.12)
+          hoverColor: page.t.selected
           onClicked: page.calendarRequested()
           NotchIcon {
+            theme: page.theme
             anchors.centerIn: parent
             width: 12
             height: 12
             name: "calendar"
-            color: "white"
+            color: page.t.text
             opacity: openCalendarButton.hovered ? 0.9 : 0.52
           }
         }
@@ -246,6 +251,7 @@ Item {
           model: page.weekDays
 
           DnButton {
+            theme: page.theme
             id: dayCell
             required property var modelData
             readonly property bool isSelected: page.dayStart === dayCell.modelData.start
@@ -253,8 +259,8 @@ Item {
             height: 40
             radius: 9
             fillColor: "transparent"
-            hoverColor: Qt.rgba(1, 1, 1, 0.08)
-            pressColor: Qt.rgba(1, 1, 1, 0.14)
+            hoverColor: page.t.hover
+            pressColor: page.t.pressed
             onClicked: page.selectDay(dayCell.modelData.start)
 
             Column {
@@ -263,9 +269,8 @@ Item {
               Face {
                 anchors.horizontalCenter: parent.horizontalCenter
                 text: dayCell.modelData.weekday
-                color: "white"
-                opacity: dayCell.isSelected ? 0.92 : 0.5
-                font.pixelSize: 9
+                color: page.t.text
+                font.pixelSize: Math.round(9 * t.fontScale)
                 font.weight: Font.Medium
                 textFormat: Text.PlainText
               }
@@ -274,12 +279,12 @@ Item {
                 width: 21
                 height: 21
                 radius: 10.5
-                color: dayCell.isSelected ? "#0a84ff" : "transparent"
+                color: dayCell.isSelected ? page.t.accent : "transparent"
                 Face {
                   anchors.centerIn: parent
                   text: String(dayCell.modelData.day)
-                  color: dayCell.isSelected ? "white" : (dayCell.modelData.today ? "#0a84ff" : Qt.rgba(1, 1, 1, 0.86))
-                  font.pixelSize: 11
+                  color: dayCell.isSelected ? page.t.accentText : (dayCell.modelData.today ? page.t.accent : page.t.text)
+                  font.pixelSize: Math.round(11 * t.fontScale)
                   font.weight: dayCell.isSelected ? Font.DemiBold : Font.Medium
                   textFormat: Text.PlainText
                 }
@@ -295,7 +300,7 @@ Item {
       y: 44
       width: parent.width
       height: 1
-      color: Qt.rgba(1, 1, 1, 0.1)
+      color: page.t.divider
     }
 
     Flickable {
@@ -328,14 +333,15 @@ Item {
           model: page.dayEvents
 
           DnButton {
+            theme: page.theme
             id: eventRow
             required property var modelData
             width: eventsColumn.width
             height: 32
             radius: 8
             fillColor: "transparent"
-            hoverColor: Qt.rgba(1, 1, 1, 0.07)
-            pressColor: Qt.rgba(1, 1, 1, 0.13)
+            hoverColor: page.t.hover
+            pressColor: page.t.pressed
             onClicked: page.openEvent(eventRow.modelData)
 
             Rectangle {
@@ -357,8 +363,8 @@ Item {
               Face {
                 width: parent.width
                 text: Calendar.eventTitle(eventRow.modelData.title)
-                color: "white"
-                font.pixelSize: 12
+                color: page.t.text
+                font.pixelSize: Math.round(12 * t.fontScale)
                 font.weight: Font.DemiBold
                 textFormat: Text.PlainText
                 elide: Text.ElideRight
@@ -367,9 +373,8 @@ Item {
               Face {
                 width: parent.width
                 text: Calendar.eventWhen(eventRow.modelData)
-                color: "white"
-                opacity: 0.52
-                font.pixelSize: 10
+                color: page.t.muted
+                font.pixelSize: Math.round(10 * t.fontScale)
                 textFormat: Text.PlainText
                 elide: Text.ElideRight
                 maximumLineCount: 1
@@ -388,28 +393,26 @@ Item {
       spacing: 5
 
       NotchIcon {
+        theme: page.theme
         anchors.horizontalCenter: parent.horizontalCenter
         width: 20
         height: 20
         name: "calendar"
-        color: "white"
-        opacity: 0.32
+        color: page.t.muted
       }
       Face {
         anchors.horizontalCenter: parent.horizontalCenter
         text: page.hiddenAllDayOnly ? "No timed events" : (page.dayStart === page.todayStart ? "No events today" : "No events")
-        color: "white"
-        opacity: 0.86
-        font.pixelSize: 12
+        color: page.t.text
+        font.pixelSize: Math.round(12 * t.fontScale)
         font.weight: Font.DemiBold
         textFormat: Text.PlainText
       }
       Face {
         anchors.horizontalCenter: parent.horizontalCenter
         text: page.hiddenAllDayOnly ? "All-day events are hidden" : "Enjoy your free time!"
-        color: "white"
-        opacity: 0.48
-        font.pixelSize: 10
+        color: page.t.muted
+        font.pixelSize: Math.round(10 * t.fontScale)
         font.weight: Font.Medium
         textFormat: Text.PlainText
       }
@@ -418,6 +421,7 @@ Item {
 
   EventDetail {
     id: detail
+    theme: page.theme
     anchors.fill: parent
     visible: page.detailEvent !== null
     event: page.detailEvent

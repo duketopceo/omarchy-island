@@ -11,6 +11,8 @@ import "Fonts.js" as Fonts
 // cancellation is absent because the CLI does not expose it.
 Item {
   id: page
+  property var theme: null
+  readonly property var t: theme ? theme.popups : defaultTheme.popups
 
   property var island: null
   // Injection seam for tests; the default resolves through PATH.
@@ -55,6 +57,8 @@ Item {
 
   signal backRequested()
   signal changed()
+
+  Theme { id: defaultTheme }
 
   function refreshClock() {
     if (!page.frozen) page.now = Date.now()
@@ -252,14 +256,15 @@ Item {
     height: 28
 
     DnButton {
+      theme: page.theme
       x: 0
       y: 2
       width: 54
       height: 24
       radius: 8
-      fillColor: Qt.rgba(1, 1, 1, 0.07)
-      hoverColor: Qt.rgba(1, 1, 1, 0.13)
-      pressColor: Qt.rgba(1, 1, 1, 0.18)
+      fillColor: page.t.hover
+      hoverColor: page.t.selected
+      pressColor: page.t.pressed
       onClicked: page.backRequested()
       Row {
         anchors.centerIn: parent
@@ -267,14 +272,14 @@ Item {
         Face {
           anchors.verticalCenter: parent.verticalCenter
           text: "‹"
-          color: "white"
-          font.pixelSize: 14
+          color: page.t.text
+          font.pixelSize: Math.round(14 * t.fontScale)
         }
         Face {
           anchors.verticalCenter: parent.verticalCenter
           text: "Back"
-          color: "white"
-          font.pixelSize: 11
+          color: page.t.text
+          font.pixelSize: Math.round(11 * t.fontScale)
           font.weight: Font.DemiBold
         }
       }
@@ -288,8 +293,8 @@ Item {
       Face {
         anchors.verticalCenter: parent.verticalCenter
         text: "Reminders"
-        color: "white"
-        font.pixelSize: 13
+        color: page.t.text
+        font.pixelSize: Math.round(13 * t.fontScale)
         font.weight: Font.DemiBold
         textFormat: Text.PlainText
       }
@@ -297,9 +302,8 @@ Item {
         anchors.verticalCenter: parent.verticalCenter
         visible: page.loaded && page.error === ""
         text: page.entry.label
-        color: "white"
-        opacity: 0.48
-        font.pixelSize: 10
+        color: page.t.muted
+        font.pixelSize: Math.round(10 * t.fontScale)
         font.weight: Font.Medium
         textFormat: Text.PlainText
       }
@@ -307,9 +311,8 @@ Item {
         anchors.verticalCenter: parent.verticalCenter
         visible: page.busy
         text: "Working…"
-        color: "white"
-        opacity: 0.6
-        font.pixelSize: 10
+        color: page.t.muted
+        font.pixelSize: Math.round(10 * t.fontScale)
         textFormat: Text.PlainText
       }
     }
@@ -320,37 +323,39 @@ Item {
       spacing: 6
 
       DnButton {
+      theme: page.theme
         width: 92
         height: 24
         radius: 12
-        fillColor: Qt.rgba(1, 1, 1, 0.08)
-        hoverColor: Qt.rgba(1, 1, 1, 0.15)
-        pressColor: Qt.rgba(1, 1, 1, 0.2)
+        fillColor: page.t.hover
+        hoverColor: page.t.selected
+        pressColor: page.t.pressed
         enabled: !page.busy
         onClicked: page.openOverlay()
         Face {
           anchors.centerIn: parent
           text: "Open Omarchy"
-          color: "white"
-          font.pixelSize: 10
+          color: page.t.text
+          font.pixelSize: Math.round(10 * t.fontScale)
           font.weight: Font.DemiBold
         }
       }
 
       DnButton {
+      theme: page.theme
         width: 62
         height: 24
         radius: 12
-        fillColor: Qt.rgba(1, 0.32, 0.28, 0.28)
-        hoverColor: Qt.rgba(1, 0.32, 0.28, 0.38)
-        pressColor: Qt.rgba(1, 0.32, 0.28, 0.48)
+        fillColor: page.t.selected
+        hoverColor: page.t.selected
+        pressColor: page.t.pressed
         enabled: page.canClear
         onClicked: page.clearAll()
         Face {
           anchors.centerIn: parent
           text: "Clear all"
-          color: "white"
-          font.pixelSize: 10
+          color: page.t.urgent
+          font.pixelSize: Math.round(10 * t.fontScale)
           font.weight: Font.DemiBold
         }
       }
@@ -371,9 +376,9 @@ Item {
       width: 72
       height: 30
       radius: 10
-      color: Qt.rgba(1, 1, 1, 0.06)
+      color: page.t.hover
       border.width: minutesInput.activeFocus ? 1 : 0
-      border.color: Qt.rgba(1, 1, 1, 0.28)
+      border.color: page.t.focus
 
       Face {
         anchors.left: parent.left
@@ -381,9 +386,8 @@ Item {
         anchors.verticalCenter: parent.verticalCenter
         visible: minutesInput.text.length === 0
         text: "Minutes"
-        color: "white"
-        opacity: 0.32
-        font.pixelSize: 11
+        color: page.t.muted
+        font.pixelSize: Math.round(11 * t.fontScale)
         textFormat: Text.PlainText
       }
       TextInput {
@@ -392,11 +396,11 @@ Item {
         anchors.leftMargin: 10
         anchors.rightMargin: 10
         verticalAlignment: TextInput.AlignVCenter
-        color: "white"
+        color: page.t.text
         font.family: page.inputFont
-        font.pixelSize: 12
-        selectionColor: "#0a84ff"
-        selectedTextColor: "white"
+        font.pixelSize: Math.round(12 * t.fontScale)
+        selectionColor: page.t.accent
+        selectedTextColor: page.t.accentText
         clip: true
         maximumLength: 6
         inputMethodHints: Qt.ImhDigitsOnly
@@ -412,9 +416,9 @@ Item {
       width: Math.max(80, page.width - 80 - 62 - 8)
       height: 30
       radius: 10
-      color: Qt.rgba(1, 1, 1, 0.06)
+      color: page.t.hover
       border.width: messageInput.activeFocus ? 1 : 0
-      border.color: Qt.rgba(1, 1, 1, 0.28)
+      border.color: page.t.focus
 
       Face {
         anchors.left: parent.left
@@ -422,9 +426,8 @@ Item {
         anchors.verticalCenter: parent.verticalCenter
         visible: messageInput.text.length === 0
         text: "Message (optional)"
-        color: "white"
-        opacity: 0.32
-        font.pixelSize: 11
+        color: page.t.muted
+        font.pixelSize: Math.round(11 * t.fontScale)
         textFormat: Text.PlainText
       }
       TextInput {
@@ -433,11 +436,11 @@ Item {
         anchors.leftMargin: 10
         anchors.rightMargin: 10
         verticalAlignment: TextInput.AlignVCenter
-        color: "white"
+        color: page.t.text
         font.family: page.inputFont
-        font.pixelSize: 12
-        selectionColor: "#0a84ff"
-        selectedTextColor: "white"
+        font.pixelSize: Math.round(12 * t.fontScale)
+        selectionColor: page.t.accent
+        selectedTextColor: page.t.accentText
         clip: true
         maximumLength: Reminders.MAX_MESSAGE
         onTextChanged: page.messageText = text
@@ -446,21 +449,22 @@ Item {
     }
 
     DnButton {
+      theme: page.theme
       x: page.width - 62
       y: 0
       width: 62
       height: 30
       radius: 10
-      fillColor: "white"
-      hoverColor: "#e6e6e6"
-      pressColor: "#cccccc"
+      fillColor: page.t.accent
+      hoverColor: page.t.accentHover
+      pressColor: page.t.accentPressed
       enabled: !page.busy
       onClicked: page.create(page.minutesText, page.messageText)
       Face {
         anchors.centerIn: parent
         text: "Add"
-        color: "black"
-        font.pixelSize: 11
+        color: page.t.accentText
+        font.pixelSize: Math.round(11 * t.fontScale)
         font.weight: Font.DemiBold
       }
     }
@@ -474,9 +478,9 @@ Item {
     height: errorFace.height + 16
     radius: 10
     visible: page.error !== ""
-    color: Qt.rgba(1, 0.26, 0.22, 0.16)
+    color: page.t.surface
     border.width: 1
-    border.color: Qt.rgba(1, 0.4, 0.36, 0.34)
+    border.color: page.t.urgent
 
     Face {
       id: errorFace
@@ -484,8 +488,8 @@ Item {
       y: 8
       width: page.width - 20
       text: page.error
-      color: "#ff8a80"
-      font.pixelSize: 11
+      color: page.t.urgent
+      font.pixelSize: Math.round(11 * t.fontScale)
       font.weight: Font.Medium
       textFormat: Text.PlainText
       wrapMode: Text.Wrap
@@ -505,9 +509,8 @@ Item {
       id: clearHint
       visible: page.loaded && page.rows.length > 0 && page.error === ""
       text: "omarchy-reminder clears every pending reminder at once; individual cancel is not available"
-      color: "white"
-      opacity: 0.34
-      font.pixelSize: 9
+      color: page.t.muted
+      font.pixelSize: Math.round(9 * t.fontScale)
       textFormat: Text.PlainText
       elide: Text.ElideRight
       width: parent.width
@@ -559,7 +562,7 @@ Item {
             width: rowsColumn.width
             height: 46
             radius: 10
-            color: Qt.rgba(1, 1, 1, 0.055)
+            color: page.t.hover
 
             Rectangle {
               x: 10
@@ -567,7 +570,7 @@ Item {
               width: 3
               height: 24
               radius: 1.5
-              color: "#0a84ff"
+              color: page.t.accent
             }
 
             Column {
@@ -579,8 +582,8 @@ Item {
               Face {
                 width: parent.width
                 text: rowCard.title
-                color: "white"
-                font.pixelSize: 12
+                color: page.t.text
+                font.pixelSize: Math.round(12 * t.fontScale)
                 font.weight: Font.DemiBold
                 textFormat: Text.PlainText
                 elide: Text.ElideRight
@@ -590,9 +593,8 @@ Item {
                 visible: rowCard.detail !== ""
                 width: parent.width
                 text: rowCard.detail
-                color: "white"
-                opacity: 0.52
-                font.pixelSize: 10
+                color: page.t.muted
+                font.pixelSize: Math.round(10 * t.fontScale)
                 textFormat: Text.PlainText
                 elide: Text.ElideRight
                 maximumLineCount: 1
@@ -604,9 +606,8 @@ Item {
               anchors.rightMargin: 12
               anchors.verticalCenter: parent.verticalCenter
               text: page._remainingText(rowCard.modelData)
-              color: "white"
-              opacity: 0.82
-              font.pixelSize: 11
+              color: page.t.text
+              font.pixelSize: Math.round(11 * t.fontScale)
               font.weight: Font.DemiBold
               textFormat: Text.PlainText
             }
@@ -616,6 +617,7 @@ Item {
     }
 
     EmptyState {
+      theme: page.theme
       anchors.fill: parent
       visible: !page.loaded && page.error === ""
       icon: "timer"
@@ -624,6 +626,7 @@ Item {
     }
 
     EmptyState {
+      theme: page.theme
       anchors.fill: parent
       visible: page.loaded && page.rows.length === 0 && page.error === ""
       icon: "timer"

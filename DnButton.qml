@@ -4,11 +4,13 @@ import QtQuick 6.11
 // press scale, full-size pointer target, disabled state with no hover.
 Item {
   id: btn
+  property var theme: null
+  readonly property var t: theme ? theme.popups : defaultTheme.popups
   property bool enabled: true
   property real radius: height / 2
   property color fillColor: "transparent"
-  property color hoverColor: Qt.rgba(1, 1, 1, 0.10)
-  property color pressColor: Qt.rgba(1, 1, 1, 0.16)
+  property color hoverColor: btn.t.hover
+  property color pressColor: btn.t.pressed
   property real disabledOpacity: 0.45
   property alias hovered: area.containsMouse
   property alias pressed: area.pressed
@@ -16,6 +18,19 @@ Item {
   signal clicked()
 
   opacity: enabled ? 1 : disabledOpacity
+  Theme { id: defaultTheme }
+
+  Rectangle {
+    id: focusRing
+    anchors.fill: parent
+    anchors.margins: -2
+    radius: btn.radius + 2
+    color: "transparent"
+    border.width: 2
+    border.color: btn.t.focus
+    visible: btn.enabled && area.activeFocus
+    z: 10
+  }
 
   Rectangle {
     id: plate
@@ -35,6 +50,9 @@ Item {
     anchors.fill: parent
     hoverEnabled: true
     enabled: btn.enabled
+    focus: false
+    activeFocusOnTab: true
+    onPressed: if (btn.enabled) area.forceActiveFocus()
     cursorShape: Qt.PointingHandCursor
     onClicked: btn.clicked()
   }

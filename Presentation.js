@@ -1,7 +1,7 @@
 // Pure presentation rules for the Island: compact sizing, surface choice,
-// text contrast, alert size and visibility. ES5, no Qt types.
+// camera bridge, alert layout and visibility. ES5, no Qt types.
 //
-// geom = Geom.compute(...) output. Colors are {r, g, b} in 0..1.
+// geom = Geom.compute(...) output.
 
 var EAR_MIN = 56
 var EAR_MAX = 120
@@ -21,32 +21,39 @@ function _num(v) {
   return isFinite(n) ? n : 0
 }
 
-// The body is the black notch on every screen and in every mode (Boring Notch
-// look); kept as a function because callers and tests read the surface name.
+// Surface role for each display and state (KTD2). The physical camera bridge
+// is a separate shape layer, never a surface family.
 function surface(hasCutout, mode) {
-  return "notch"
+  var m = String(mode || "").toLowerCase()
+  if (m === "alert" || m === "notification" || m === "notifications") return "notifications"
+  if (m === "card" || m === "expanded") return "popups"
+  if (m === "bubble" || m === "detached") return "popups"
+  return "bar"
 }
 
-function _lin(c) {
-  var v = _num(c)
-  return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4)
+var BRIDGE_MODES = { compact: true, clock: true, hud: true, alert: true, card: true, expanded: true }
+
+// Camera bridge descriptor: opaque black only over a matched physical cutout.
+// Height is the physical logical cutout height, never the taller bar height.
+function bridge(geom, mode) {
+  var g = geom || {}
+  var m = String(mode || "compact").toLowerCase()
+  if (!g.hasCutout || !BRIDGE_MODES[m]) return null
+  var h = _num(g.cutoutHeight)
+  var w = _num(g.cameraWidth)
+  if (h <= 0 || w <= 0) return null
+  return { width: w, height: h, top: 0, bottomRadius: Math.min(h / 3, 14) }
 }
 
-function _luminance(c) {
-  return 0.2126 * _lin(c.r) + 0.7152 * _lin(c.g) + 0.0722 * _lin(c.b)
-}
-
-// WCAG contrast ratio, 1..21.
-function contrast(a, b) {
-  var la = _luminance(a)
-  var lb = _luminance(b)
-  return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05)
-}
-
-// Text color for text drawn on the black notch: the theme text color when it
-// reads on black, else the theme background color (light on dark themes).
-function textOnBlack(text, background) {
-  return contrast(text, { r: 0, g: 0, b: 0 }) >= 4.5 ? "text" : "background"
+// Display-local bridge rect for a body rect {x,y,width}. Null when no bridge.
+function bridgeRect(geom, mode, body) {
+  var b = bridge(geom, mode)
+  if (!b) return null
+  var bodyX = body ? _num(body.x) : 0
+  var bodyY = body ? _num(body.y) : 0
+  var bodyW = body ? _num(body.width) : _num((geom || {}).compactWidth)
+  return { x: Math.round(bodyX + (bodyW - b.width) / 2), y: bodyY,
+           width: b.width, height: b.height }
 }
 
 // A media pill shows only a thumbnail and equalizer bars, so on a screen with
@@ -95,9 +102,15 @@ function cardHeight(m) {
   return Math.min(_num(m.max), Math.max(_num(m.min), Math.ceil(h)))
 }
 
-function alertSize(geom, kind, opts) {
+var ALERT_ROW_H = 32
+
+// Alert geometry. On a cutout display the bridge band is reserved at the top
+// and content lives in a content-fit lobe below it; on a notchless display the
+// alert uses compactHeight. Width is content-fit and clamped to the display.
+function alertLayout(geom, kind, opts) {
+  var g = geom || {}
   var k = String(kind || "")
-  var base = geom.hasCutout ? _num(geom.cameraWidth) + 16 : 88
+  var base = g.hasCutout ? _num(g.cameraWidth) + 16 : 88
   var extra = 120
   if (k === "charging" || k === "battery") extra = 180
   else if (k === "bluetooth") extra = 150
@@ -107,8 +120,22 @@ function alertSize(geom, kind, opts) {
   var sw = opts && opts.screenWidth > 0 ? _num(opts.screenWidth) - SCREEN_MARGIN : 0
   var w = base + extra
   if (sw > 0) w = Math.min(w, sw)
-  w = Math.min(w, geom.card.width)
-  return { width: w, height: Math.max(26, _num(geom.compactHeight)) }
+  w = Math.min(w, (g.card && g.card.width) || w)
+  var contentH = opts && opts.contentHeight > 0 ? Math.ceil(_num(opts.contentHeight)) : ALERT_ROW_H
+  var bridgeH = g.hasCutout ? _num(g.cutoutHeight) : 0
+  var height = g.hasCutout ? bridgeH + contentH : Math.max(26, _num(g.compactHeight))
+  var contentY = g.hasCutout ? bridgeH : 0
+  return {
+    width: w, height: height,
+    bridgeHeight: bridgeH, lobeY: contentY,
+    lobeHeight: Math.max(0, height - contentY),
+    contentY: contentY, contentHeight: Math.max(0, height - contentY)
+  }
+}
+
+function alertSize(geom, kind, opts) {
+  var l = alertLayout(geom, kind, opts)
+  return { width: l.width, height: l.height }
 }
 
 // s = { cardShown, fullscreen, state }
@@ -145,6 +172,7 @@ if (typeof module !== "undefined") module.exports = {
   reservedRows: reservedRows, listHeight: listHeight,
   EAR_MIN: EAR_MIN, EAR_MAX: EAR_MAX, DOT_SIZE: DOT_SIZE,
   DOT_GAP: DOT_GAP, DOT_PAD: DOT_PAD, DOT_SLOT: DOT_SLOT, MEDIA_EAR_MIN: MEDIA_EAR_MIN, MEDIA_GAP: MEDIA_GAP, ALERT_W: ALERT_W, ALERT_H: ALERT_H,
-  surface: surface, contrast: contrast, textOnBlack: textOnBlack,
-  compact: compact, cardHeight: cardHeight, alertSize: alertSize, showAlert: showAlert, split: split, splitTarget: splitTarget
+  surface: surface, bridge: bridge, bridgeRect: bridgeRect, usesBridge: function(g, m) { return bridge(g, m) !== null },
+  compact: compact, cardHeight: cardHeight, alertSize: alertSize, alertLayout: alertLayout, ALERT_ROW_H: ALERT_ROW_H,
+  showAlert: showAlert, split: split, splitTarget: splitTarget
 }

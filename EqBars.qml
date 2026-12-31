@@ -6,7 +6,10 @@ import qs.Commons as Commons
 Item {
   id: eq
   property bool playing: false
-  property var palette: null
+  property var theme: null
+  readonly property var t: theme ? theme.popups : defaultTheme.popups
+  property color tint: eq.t.accent
+  Theme { id: defaultTheme }
   property real barWidth: 2.1
   property real barHeight: 18
   property real gap: 1.8
@@ -22,16 +25,8 @@ Item {
   implicitWidth: 6 * eq.barWidth + 5 * eq.gap
   implicitHeight: eq.barHeight
 
-  function mixColor(i) {
-    var p = eq.palette
-    if (!p) return Qt.rgba(1, 1, 1, 0.8)
-    var t = i / 5
-    var hi = p.highlight, lo = p.base
-    var dh = hi.h - lo.h
-    if (dh > 0.5) dh -= 1
-    if (dh < -0.5) dh += 1
-    var h = (lo.h + dh * t + 1) % 1
-    return Qt.hsla(h, lo.s + (hi.s - lo.s) * t, lo.l + (hi.l - lo.l) * t, lo.a + (hi.a - lo.a) * t)
+  function barColor(i) {
+    return Qt.rgba(eq.tint.r, eq.tint.g, eq.tint.b, i === 2 || i === 3 ? 1 : 0.82)
   }
 
   Repeater {
@@ -48,8 +43,7 @@ Item {
         property real wave: 0.6
         anchors.fill: parent
         radius: eq.barWidth / 2
-        color: eq.mixColor(slot.index)
-        opacity: eq.palette && eq.palette.dark ? 0.96 : 0.92
+        color: eq.barColor(slot.index)
         transform: Scale {
           origin.x: bar.width / 2
           origin.y: bar.height / 2

@@ -12,8 +12,8 @@ DnButton {
   height: 22
   radius: 6
   fillColor: "transparent"
-  hoverColor: item.danger ? Qt.rgba(1, 0.27, 0.23, 0.22) : Qt.rgba(1, 1, 1, 0.10)
-  pressColor: item.danger ? Qt.rgba(1, 0.27, 0.23, 0.32) : Qt.rgba(1, 1, 1, 0.16)
+  hoverColor: item.danger ? item.t.selected : item.t.hover
+  pressColor: item.t.pressed
 
   Face {
     anchors.left: parent.left
@@ -22,9 +22,8 @@ DnButton {
     anchors.rightMargin: 10
     anchors.verticalCenter: parent.verticalCenter
     text: item.label
-    color: item.danger ? "#ff7a70" : "#ffffff"
-    opacity: 0.92
-    font.pixelSize: 11
+    color: item.danger ? item.t.urgent : item.t.text
+    font.pixelSize: Math.round(11 * t.fontScale)
     font.weight: Font.Medium
     elide: Text.ElideRight
   }

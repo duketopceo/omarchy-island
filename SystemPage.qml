@@ -12,6 +12,8 @@ import "SystemControls.js" as Controls
 // only while their section is live. No section fabricates controls or values.
 Item {
   id: root
+  property var theme: null
+  readonly property var t: theme ? theme.popups : defaultTheme.popups
 
   property var island: null
   property bool active: false
@@ -36,6 +38,8 @@ Item {
   signal dndToggleRequested()
   signal backRequested()
   signal closeRequested()
+
+  Theme { id: defaultTheme }
 
   readonly property bool hasSharedHud: root.sharedHud !== null && root.sharedHud !== undefined
   readonly property bool hasSharedDrives: root.sharedDrives !== null && root.sharedDrives !== undefined
@@ -74,13 +78,13 @@ Item {
   readonly property bool driveEnabled: root.islandSettings !== null && root.islandSettings.driveActivity === true
   readonly property bool vpnEnabled: root.islandSettings !== null && root.islandSettings.vpnActivity === true
 
-  readonly property color plateColor: Qt.rgba(1, 1, 1, 0.06)
-  readonly property color strongFill: Qt.rgba(1, 1, 1, 0.14)
-  readonly property color hoverFill: Qt.rgba(1, 1, 1, 0.20)
-  readonly property color pressFill: Qt.rgba(1, 1, 1, 0.26)
-  readonly property color errorColor: Qt.rgba(1.0, 0.48, 0.48, 0.96)
-  readonly property color cpuColor: "#ff9f0a"
-  readonly property color memoryColor: "#64d2ff"
+  readonly property color plateColor: root.t.hover
+  readonly property color strongFill: root.t.selected
+  readonly property color hoverFill: root.t.hover
+  readonly property color pressFill: root.t.pressed
+  readonly property color errorColor: root.t.urgent
+  readonly property color cpuColor: root.t.warning
+  readonly property color memoryColor: root.t.accent
 
   readonly property var statsSeries: statsSource ? statsSource.series : null
   readonly property bool statsHasSeries: !!root.statsSeries && (
@@ -353,11 +357,12 @@ Item {
         Repeater {
           model: root.tabs
           DnButton {
+            theme: root.theme
             width: Math.max(44, (tabRow.width - 4 * (root.tabs.length - 1)) / Math.max(1, root.tabs.length))
             height: 28
             radius: 14
             enabled: true
-            fillColor: root.section === modelData.id ? root.strongFill : Qt.rgba(1, 1, 1, 0.045)
+            fillColor: root.section === modelData.id ? root.strongFill : root.t.hover
             hoverColor: root.hoverFill
             pressColor: root.pressFill
             onClicked: root.openSection(modelData.id)
@@ -368,9 +373,8 @@ Item {
               horizontalAlignment: Text.AlignHCenter
               elide: Text.ElideRight
               text: modelData.label
-              color: "white"
-              opacity: root.section === modelData.id ? 0.96 : 0.62
-              font.pixelSize: 11
+              color: root.section === modelData.id ? root.t.text : root.t.muted
+              font.pixelSize: Math.round(11 * t.fontScale)
               font.weight: Font.DemiBold
             }
           }
@@ -420,9 +424,8 @@ Item {
 
                 Face {
                   text: "Do Not Disturb"
-                  color: "white"
-                  opacity: 0.94
-                  font.pixelSize: 13
+                  color: root.t.text
+                  font.pixelSize: Math.round(13 * t.fontScale)
                   font.weight: Font.DemiBold
                 }
                 Face {
@@ -431,9 +434,8 @@ Item {
                   text: !root.dndAvailable ? "Unavailable on this desktop"
                     : (root.focusConfirmActive ? "Turn off Focus?"
                       : (root.dndActive ? "Focus is on" : "Focus is off"))
-                  color: "white"
-                  opacity: 0.56
-                  font.pixelSize: 11
+                  color: root.t.muted
+                  font.pixelSize: Math.round(11 * t.fontScale)
                   font.weight: Font.Medium
                 }
                 Face {
@@ -442,13 +444,14 @@ Item {
                   elide: Text.ElideRight
                   text: root.dndError
                   color: root.errorColor
-                  font.pixelSize: 10
+                  font.pixelSize: Math.round(10 * t.fontScale)
                   font.weight: Font.Medium
                 }
               }
 
               DnButton {
                 id: dndButton
+                theme: root.theme
                 visible: root.dndAvailable && !root.focusConfirmActive
                 enabled: root.dndAvailable
                 anchors.right: parent.right
@@ -456,7 +459,7 @@ Item {
                 width: 64
                 height: 28
                 radius: 14
-                fillColor: root.dndActive ? root.strongFill : Qt.rgba(1, 1, 1, 0.08)
+                fillColor: root.dndActive ? root.strongFill : root.t.hover
                 hoverColor: root.hoverFill
                 pressColor: root.pressFill
                 onClicked: root.toggleDnd()
@@ -464,9 +467,8 @@ Item {
                 Face {
                   anchors.centerIn: parent
                   text: root.dndActive ? "On" : "Off"
-                  color: "white"
-                  opacity: 0.92
-                  font.pixelSize: 12
+                  color: root.t.text
+                  font.pixelSize: Math.round(12 * t.fontScale)
                   font.weight: Font.DemiBold
                 }
               }
@@ -480,10 +482,11 @@ Item {
 
                 DnButton {
                   id: focusKeepButton
+                  theme: root.theme
                   width: 48
                   height: 24
                   radius: 12
-                  fillColor: Qt.rgba(1, 1, 1, 0.08)
+                  fillColor: root.t.hover
                   hoverColor: root.hoverFill
                   pressColor: root.pressFill
                   onClicked: root.cancelFocusConfirm()
@@ -491,15 +494,15 @@ Item {
                   Face {
                     anchors.centerIn: parent
                     text: "Keep"
-                    color: "white"
-                    opacity: 0.88
-                    font.pixelSize: 10
+                    color: root.t.text
+                    font.pixelSize: Math.round(10 * t.fontScale)
                     font.weight: Font.DemiBold
                   }
                 }
 
                 DnButton {
                   id: focusOffButton
+                  theme: root.theme
                   width: 60
                   height: 24
                   radius: 12
@@ -511,9 +514,8 @@ Item {
                   Face {
                     anchors.centerIn: parent
                     text: "Turn off"
-                    color: "white"
-                    opacity: 0.92
-                    font.pixelSize: 10
+                    color: root.t.text
+                    font.pixelSize: Math.round(10 * t.fontScale)
                     font.weight: Font.DemiBold
                   }
                 }
@@ -524,9 +526,8 @@ Item {
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
                 text: "Unavailable"
-                color: "white"
-                opacity: 0.42
-                font.pixelSize: 11
+                color: root.t.muted
+                font.pixelSize: Math.round(11 * t.fontScale)
                 font.weight: Font.Medium
               }
             }
@@ -547,9 +548,8 @@ Item {
 
               Face {
                 text: "Sound & Display"
-                color: "white"
-                opacity: 0.94
-                font.pixelSize: 13
+                color: root.t.text
+                font.pixelSize: Math.round(13 * t.fontScale)
                 font.weight: Font.DemiBold
               }
 
@@ -558,9 +558,8 @@ Item {
                 width: parent.width
                 wrapMode: Text.WordWrap
                 text: "HUD controls unavailable. Enable the HUD and disable the Omarchy OSD to adjust volume and brightness here."
-                color: "white"
-                opacity: 0.48
-                font.pixelSize: 11
+                color: root.t.muted
+                font.pixelSize: Math.round(11 * t.fontScale)
                 font.weight: Font.Medium
               }
 
@@ -574,20 +573,20 @@ Item {
                   anchors.left: parent.left
                   anchors.verticalCenter: parent.verticalCenter
                   text: "Volume"
-                  color: "white"
-                  opacity: 0.88
-                  font.pixelSize: 12
+                  color: root.t.text
+                  font.pixelSize: Math.round(12 * t.fontScale)
                   font.weight: Font.Medium
                 }
                 DnButton {
                   id: muteButton
+                  theme: root.theme
                   anchors.right: parent.right
                   anchors.verticalCenter: parent.verticalCenter
                   width: 58
                   height: 24
                   radius: 12
                   enabled: root.hud.volumeAvailable
-                  fillColor: Qt.rgba(1, 1, 1, 0.08)
+                  fillColor: root.t.hover
                   hoverColor: root.hoverFill
                   pressColor: root.pressFill
                   onClicked: root.hud.toggleMute()
@@ -595,9 +594,8 @@ Item {
                   Face {
                     anchors.centerIn: parent
                     text: root.hud.volumeMuted ? "Unmute" : "Mute"
-                    color: "white"
-                    opacity: 0.9
-                    font.pixelSize: 10
+                    color: root.t.text
+                    font.pixelSize: Math.round(10 * t.fontScale)
                     font.weight: Font.DemiBold
                   }
                 }
@@ -606,9 +604,8 @@ Item {
                   anchors.rightMargin: 8
                   anchors.verticalCenter: parent.verticalCenter
                   text: root.hud.volumeMuted ? "Muted" : Math.round(root.hud.volumePct) + "%"
-                  color: "white"
-                  opacity: root.hud.volumeMuted ? 0.55 : 0.88
-                  font.pixelSize: 12
+                  color: root.hud.volumeMuted ? root.t.muted : root.t.text
+                  font.pixelSize: Math.round(12 * t.fontScale)
                   font.weight: Font.DemiBold
                 }
               }
@@ -622,11 +619,12 @@ Item {
 
                 DnButton {
                   id: volumeDown
+                  theme: root.theme
                   width: 24
                   height: 24
                   radius: 12
                   enabled: root.hud.volumeAvailable
-                  fillColor: Qt.rgba(1, 1, 1, 0.08)
+                  fillColor: root.t.hover
                   hoverColor: root.hoverFill
                   pressColor: root.pressFill
                   onClicked: root.hud.requestVolumeBy(-1)
@@ -634,14 +632,14 @@ Item {
                   Face {
                     anchors.centerIn: parent
                     text: "-"
-                    color: "white"
-                    opacity: 0.9
-                    font.pixelSize: 14
+                    color: root.t.text
+                    font.pixelSize: Math.round(14 * t.fontScale)
                     font.weight: Font.DemiBold
                   }
                 }
 
                 LevelSlider {
+                  theme: root.theme
                   width: Math.max(40, volumeRow.width - 24 - 24 - 12)
                   height: 24
                   value: root.hud.volumePct / 100
@@ -655,11 +653,12 @@ Item {
 
                 DnButton {
                   id: volumeUp
+                  theme: root.theme
                   width: 24
                   height: 24
                   radius: 12
                   enabled: root.hud.volumeAvailable
-                  fillColor: Qt.rgba(1, 1, 1, 0.08)
+                  fillColor: root.t.hover
                   hoverColor: root.hoverFill
                   pressColor: root.pressFill
                   onClicked: root.hud.requestVolumeBy(1)
@@ -667,9 +666,8 @@ Item {
                   Face {
                     anchors.centerIn: parent
                     text: "+"
-                    color: "white"
-                    opacity: 0.9
-                    font.pixelSize: 13
+                    color: root.t.text
+                    font.pixelSize: Math.round(13 * t.fontScale)
                     font.weight: Font.DemiBold
                   }
                 }
@@ -681,9 +679,8 @@ Item {
                 wrapMode: Text.WordWrap
                 text: !root.volumeToolOk ? "Volume control is unavailable on this system."
                   : "Audio output unavailable"
-                color: "white"
-                opacity: 0.48
-                font.pixelSize: 11
+                color: root.t.muted
+                font.pixelSize: Math.round(11 * t.fontScale)
                 font.weight: Font.Medium
               }
 
@@ -693,7 +690,7 @@ Item {
                 wrapMode: Text.WordWrap
                 text: root.hud.volumeError
                 color: root.errorColor
-                font.pixelSize: 11
+                font.pixelSize: Math.round(11 * t.fontScale)
                 font.weight: Font.Medium
               }
 
@@ -707,18 +704,16 @@ Item {
                   anchors.left: parent.left
                   anchors.verticalCenter: parent.verticalCenter
                   text: "Brightness"
-                  color: "white"
-                  opacity: 0.88
-                  font.pixelSize: 12
+                  color: root.t.text
+                  font.pixelSize: Math.round(12 * t.fontScale)
                   font.weight: Font.Medium
                 }
                 Face {
                   anchors.right: parent.right
                   anchors.verticalCenter: parent.verticalCenter
                   text: Math.round(root.hud.brightnessPct) + "%"
-                  color: "white"
-                  opacity: 0.88
-                  font.pixelSize: 12
+                  color: root.t.text
+                  font.pixelSize: Math.round(12 * t.fontScale)
                   font.weight: Font.DemiBold
                 }
               }
@@ -732,11 +727,12 @@ Item {
 
                 DnButton {
                   id: brightnessDown
+                  theme: root.theme
                   width: 24
                   height: 24
                   radius: 12
                   enabled: root.hud.brightnessAvailable
-                  fillColor: Qt.rgba(1, 1, 1, 0.08)
+                  fillColor: root.t.hover
                   hoverColor: root.hoverFill
                   pressColor: root.pressFill
                   onClicked: root.hud.requestBrightnessBy(-1)
@@ -744,14 +740,14 @@ Item {
                   Face {
                     anchors.centerIn: parent
                     text: "-"
-                    color: "white"
-                    opacity: 0.9
-                    font.pixelSize: 14
+                    color: root.t.text
+                    font.pixelSize: Math.round(14 * t.fontScale)
                     font.weight: Font.DemiBold
                   }
                 }
 
                 LevelSlider {
+                  theme: root.theme
                   width: Math.max(40, brightnessRow.width - 24 - 24 - 12)
                   height: 24
                   value: root.hud.brightnessPct / 100
@@ -765,11 +761,12 @@ Item {
 
                 DnButton {
                   id: brightnessUp
+                  theme: root.theme
                   width: 24
                   height: 24
                   radius: 12
                   enabled: root.hud.brightnessAvailable
-                  fillColor: Qt.rgba(1, 1, 1, 0.08)
+                  fillColor: root.t.hover
                   hoverColor: root.hoverFill
                   pressColor: root.pressFill
                   onClicked: root.hud.requestBrightnessBy(1)
@@ -777,9 +774,8 @@ Item {
                   Face {
                     anchors.centerIn: parent
                     text: "+"
-                    color: "white"
-                    opacity: 0.9
-                    font.pixelSize: 13
+                    color: root.t.text
+                    font.pixelSize: Math.round(13 * t.fontScale)
                     font.weight: Font.DemiBold
                   }
                 }
@@ -791,7 +787,7 @@ Item {
                 wrapMode: Text.WordWrap
                 text: root.hud.brightnessError
                 color: root.errorColor
-                font.pixelSize: 11
+                font.pixelSize: Math.round(11 * t.fontScale)
                 font.weight: Font.Medium
               }
             }
@@ -809,9 +805,8 @@ Item {
             visible: statsSource.snapshot === null && statsSource.error === ""
             width: parent.width
             text: "Reading system stats..."
-            color: "white"
-            opacity: 0.48
-            font.pixelSize: 11
+            color: root.t.muted
+            font.pixelSize: Math.round(11 * t.fontScale)
             font.weight: Font.Medium
           }
 
@@ -821,7 +816,7 @@ Item {
             wrapMode: Text.WordWrap
             text: statsSource.error
             color: root.errorColor
-            font.pixelSize: 11
+            font.pixelSize: Math.round(11 * t.fontScale)
             font.weight: Font.Medium
           }
 
@@ -847,18 +842,16 @@ Item {
                   anchors.left: parent.left
                   anchors.verticalCenter: parent.verticalCenter
                   text: "CPU"
-                  color: "white"
-                  opacity: 0.86
-                  font.pixelSize: 12
+                  color: root.t.text
+                  font.pixelSize: Math.round(12 * t.fontScale)
                   font.weight: Font.Medium
                 }
                 Face {
                   anchors.right: parent.right
                   anchors.verticalCenter: parent.verticalCenter
                   text: statsSource.cpuText
-                  color: "white"
-                  opacity: statsSource.cpuAvailable ? 0.94 : 0.48
-                  font.pixelSize: 12
+                  color: statsSource.cpuAvailable ? root.t.text : root.t.muted
+                  font.pixelSize: Math.round(12 * t.fontScale)
                   font.weight: Font.DemiBold
                 }
               }
@@ -871,18 +864,16 @@ Item {
                   anchors.left: parent.left
                   anchors.verticalCenter: parent.verticalCenter
                   text: "Memory"
-                  color: "white"
-                  opacity: 0.86
-                  font.pixelSize: 12
+                  color: root.t.text
+                  font.pixelSize: Math.round(12 * t.fontScale)
                   font.weight: Font.Medium
                 }
                 Face {
                   anchors.right: parent.right
                   anchors.verticalCenter: parent.verticalCenter
                   text: statsSource.memoryText
-                  color: "white"
-                  opacity: statsSource.memoryPercentAvailable ? 0.94 : 0.48
-                  font.pixelSize: 12
+                  color: statsSource.memoryPercentAvailable ? root.t.text : root.t.muted
+                  font.pixelSize: Math.round(12 * t.fontScale)
                   font.weight: Font.DemiBold
                 }
               }
@@ -891,9 +882,8 @@ Item {
                 visible: statsSource.memoryDetail !== ""
                 width: parent.width
                 text: statsSource.memoryDetail
-                color: "white"
-                opacity: 0.46
-                font.pixelSize: 10
+                color: root.t.muted
+                font.pixelSize: Math.round(10 * t.fontScale)
                 font.weight: Font.Medium
               }
             }
@@ -930,9 +920,8 @@ Item {
                   anchors.leftMargin: 12
                   anchors.verticalCenter: parent.verticalCenter
                   text: "CPU"
-                  color: "white"
-                  opacity: 0.66
-                  font.pixelSize: 10
+                  color: root.t.muted
+                  font.pixelSize: Math.round(10 * t.fontScale)
                   font.weight: Font.Medium
                 }
                 Rectangle {
@@ -949,18 +938,16 @@ Item {
                   anchors.leftMargin: 60
                   anchors.verticalCenter: parent.verticalCenter
                   text: "Memory"
-                  color: "white"
-                  opacity: 0.66
-                  font.pixelSize: 10
+                  color: root.t.muted
+                  font.pixelSize: Math.round(10 * t.fontScale)
                   font.weight: Font.Medium
                 }
                 Face {
                   anchors.right: parent.right
                   anchors.verticalCenter: parent.verticalCenter
                   text: "Recent samples"
-                  color: "white"
-                  opacity: 0.36
-                  font.pixelSize: 10
+                  color: root.t.muted
+                  font.pixelSize: Math.round(10 * t.fontScale)
                   font.weight: Font.Medium
                 }
               }
@@ -969,9 +956,8 @@ Item {
                 visible: !root.statsHasSeries
                 width: parent.width
                 text: "Collecting samples..."
-                color: "white"
-                opacity: 0.44
-                font.pixelSize: 11
+                color: root.t.muted
+                font.pixelSize: Math.round(11 * t.fontScale)
                 font.weight: Font.Medium
               }
 
@@ -982,7 +968,9 @@ Item {
                 height: 60
                 antialiasing: true
                 property var series: statsSource.series
+                property color gridColor: root.t.divider
                 onSeriesChanged: requestPaint()
+                onGridColorChanged: requestPaint()
                 onWidthChanged: requestPaint()
                 onHeightChanged: requestPaint()
                 onVisibleChanged: if (visible) requestPaint()
@@ -990,7 +978,7 @@ Item {
                   var ctx = getContext("2d")
                   ctx.clearRect(0, 0, width, height)
                   if (width <= 0 || height <= 0) return
-                  ctx.strokeStyle = "rgba(255,255,255,0.10)"
+                  ctx.strokeStyle = String(statsCanvas.gridColor)
                   ctx.lineWidth = 1
                   ctx.beginPath()
                   ctx.moveTo(0, height - 1)
@@ -1047,9 +1035,8 @@ Item {
 
               Face {
                 text: "Battery"
-                color: "white"
-                opacity: 0.94
-                font.pixelSize: 13
+                color: root.t.text
+                font.pixelSize: Math.round(13 * t.fontScale)
                 font.weight: Font.DemiBold
               }
 
@@ -1064,18 +1051,16 @@ Item {
                     anchors.left: parent.left
                     anchors.verticalCenter: parent.verticalCenter
                     text: modelData.label
-                    color: "white"
-                    opacity: 0.62
-                    font.pixelSize: 11
+                    color: root.t.muted
+                    font.pixelSize: Math.round(11 * t.fontScale)
                     font.weight: Font.Medium
                   }
                   Face {
                     anchors.right: parent.right
                     anchors.verticalCenter: parent.verticalCenter
                     text: modelData.text
-                    color: "white"
-                    opacity: 0.90
-                    font.pixelSize: 11
+                    color: root.t.text
+                    font.pixelSize: Math.round(11 * t.fontScale)
                     font.weight: Font.DemiBold
                   }
                 }
@@ -1105,9 +1090,8 @@ Item {
                   anchors.left: parent.left
                   anchors.verticalCenter: parent.verticalCenter
                   text: "Power profile"
-                  color: "white"
-                  opacity: 0.88
-                  font.pixelSize: 12
+                  color: root.t.text
+                  font.pixelSize: Math.round(12 * t.fontScale)
                   font.weight: Font.Medium
                 }
                 Face {
@@ -1115,9 +1099,8 @@ Item {
                   anchors.verticalCenter: parent.verticalCenter
                   text: statsSource.powerModel.currentText !== ""
                     ? statsSource.profileLabel(statsSource.powerModel.currentText) : "Unavailable"
-                  color: "white"
-                  opacity: statsSource.powerModel.currentText !== "" ? 0.92 : 0.48
-                  font.pixelSize: 12
+                  color: statsSource.powerModel.currentText !== "" ? root.t.text : root.t.muted
+                  font.pixelSize: Math.round(12 * t.fontScale)
                   font.weight: Font.DemiBold
                 }
               }
@@ -1133,12 +1116,13 @@ Item {
                   model: statsSource.powerModel.showSwitches ? statsSource.powerModel.profiles : []
 
                   DnButton {
+                    theme: root.theme
                     width: Math.max(48, (powerRow.width - 4 * (Math.max(1, statsSource.powerModel.profiles.length) - 1)) /
                       Math.max(1, statsSource.powerModel.profiles.length))
                     height: 26
                     radius: 13
                     enabled: !statsSource.switching && modelData !== statsSource.powerModel.current
-                    fillColor: modelData === statsSource.powerModel.current ? root.strongFill : Qt.rgba(1, 1, 1, 0.055)
+                    fillColor: modelData === statsSource.powerModel.current ? root.strongFill : root.t.hover
                     hoverColor: root.hoverFill
                     pressColor: root.pressFill
                     onClicked: statsSource.setPowerProfile(modelData)
@@ -1149,9 +1133,8 @@ Item {
                       horizontalAlignment: Text.AlignHCenter
                       elide: Text.ElideRight
                       text: statsSource.profileLabel(modelData)
-                      color: "white"
-                      opacity: 0.9
-                      font.pixelSize: 10
+                      color: root.t.text
+                      font.pixelSize: Math.round(10 * t.fontScale)
                       font.weight: Font.DemiBold
                     }
                   }
@@ -1164,18 +1147,16 @@ Item {
                 wrapMode: Text.WordWrap
                 text: statsSource.powerModel.placeholder ? "Switching is unavailable (placeholder backend)."
                   : "Switching is unavailable."
-                color: "white"
-                opacity: 0.48
-                font.pixelSize: 10
+                color: root.t.muted
+                font.pixelSize: Math.round(10 * t.fontScale)
                 font.weight: Font.Medium
               }
 
               Face {
                 visible: statsSource.switching
                 text: "Switching profile..."
-                color: "white"
-                opacity: 0.48
-                font.pixelSize: 10
+                color: root.t.muted
+                font.pixelSize: Math.round(10 * t.fontScale)
                 font.weight: Font.Medium
               }
 
@@ -1185,7 +1166,7 @@ Item {
                 wrapMode: Text.WordWrap
                 text: statsSource.powerError
                 color: root.errorColor
-                font.pixelSize: 11
+                font.pixelSize: Math.round(11 * t.fontScale)
                 font.weight: Font.Medium
               }
             }
@@ -1207,20 +1188,20 @@ Item {
               anchors.left: parent.left
               anchors.verticalCenter: parent.verticalCenter
               text: "Drives"
-              color: "white"
-              opacity: 0.94
-              font.pixelSize: 13
+              color: root.t.text
+              font.pixelSize: Math.round(13 * t.fontScale)
               font.weight: Font.DemiBold
             }
 
             DnButton {
+              theme: root.theme
               anchors.right: parent.right
               anchors.verticalCenter: parent.verticalCenter
               width: 64
               height: 24
               radius: 12
               enabled: root.drives.active && root.drives.busyPath === ""
-              fillColor: Qt.rgba(1, 1, 1, 0.08)
+              fillColor: root.t.hover
               hoverColor: root.hoverFill
               pressColor: root.pressFill
               onClicked: root.drives.refresh()
@@ -1228,9 +1209,8 @@ Item {
               Face {
                 anchors.centerIn: parent
                 text: "Refresh"
-                color: "white"
-                opacity: 0.9
-                font.pixelSize: 10
+                color: root.t.text
+                font.pixelSize: Math.round(10 * t.fontScale)
                 font.weight: Font.DemiBold
               }
             }
@@ -1241,9 +1221,8 @@ Item {
             width: parent.width
             wrapMode: Text.WordWrap
             text: "Drive activity is off. Showing current devices only."
-            color: "white"
-            opacity: 0.46
-            font.pixelSize: 10
+            color: root.t.muted
+            font.pixelSize: Math.round(10 * t.fontScale)
             font.weight: Font.Medium
           }
 
@@ -1253,7 +1232,7 @@ Item {
             wrapMode: Text.WordWrap
             text: root.drives.error
             color: root.errorColor
-            font.pixelSize: 11
+            font.pixelSize: Math.round(11 * t.fontScale)
             font.weight: Font.Medium
           }
 
@@ -1263,7 +1242,7 @@ Item {
             wrapMode: Text.WordWrap
             text: root.drives.actionError
             color: root.errorColor
-            font.pixelSize: 11
+            font.pixelSize: Math.round(11 * t.fontScale)
             font.weight: Font.Medium
           }
 
@@ -1272,9 +1251,8 @@ Item {
             width: parent.width
             elide: Text.ElideRight
             text: root.drives.actionPath
-            color: "white"
-            opacity: 0.36
-            font.pixelSize: 10
+            color: root.t.muted
+            font.pixelSize: Math.round(10 * t.fontScale)
             font.weight: Font.Medium
           }
 
@@ -1282,9 +1260,8 @@ Item {
             visible: !root.drives.loaded && root.drives.error === "" && root.drives.devices.length === 0
             width: parent.width
             text: "Reading drives..."
-            color: "white"
-            opacity: 0.48
-            font.pixelSize: 11
+            color: root.t.muted
+            font.pixelSize: Math.round(11 * t.fontScale)
             font.weight: Font.Medium
           }
 
@@ -1292,9 +1269,8 @@ Item {
             visible: root.drives.loaded && root.drives.devices.length === 0 && root.drives.error === ""
             width: parent.width
             text: "No removable drives"
-            color: "white"
-            opacity: 0.48
-            font.pixelSize: 11
+            color: root.t.muted
+            font.pixelSize: Math.round(11 * t.fontScale)
             font.weight: Font.Medium
           }
 
@@ -1326,9 +1302,8 @@ Item {
                     anchors.verticalCenter: parent.verticalCenter
                     elide: Text.ElideRight
                     text: Drives.title(driveCard.drive)
-                    color: "white"
-                    opacity: 0.94
-                    font.pixelSize: 12
+                    color: root.t.text
+                    font.pixelSize: Math.round(12 * t.fontScale)
                     font.weight: Font.DemiBold
                   }
                 }
@@ -1337,9 +1312,8 @@ Item {
                   width: parent.width
                   wrapMode: Text.WordWrap
                   text: root.driveDetail(driveCard.drive)
-                  color: "white"
-                  opacity: 0.54
-                  font.pixelSize: 10
+                  color: root.t.muted
+                  font.pixelSize: Math.round(10 * t.fontScale)
                   font.weight: Font.Medium
                 }
 
@@ -1348,9 +1322,8 @@ Item {
                   width: parent.width
                   elide: Text.ElideRight
                   text: root.driveMounts(driveCard.drive)
-                  color: "white"
-                  opacity: 0.72
-                  font.pixelSize: 10
+                  color: root.t.muted
+                  font.pixelSize: Math.round(10 * t.fontScale)
                   font.weight: Font.Medium
                 }
 
@@ -1358,9 +1331,8 @@ Item {
                   visible: root.drives.busyPath === driveCard.drive.path
                   width: parent.width
                   text: root.busyLabel(root.drives.busyAction)
-                  color: "white"
-                  opacity: 0.62
-                  font.pixelSize: 10
+                  color: root.t.muted
+                  font.pixelSize: Math.round(10 * t.fontScale)
                   font.weight: Font.DemiBold
                 }
 
@@ -1371,12 +1343,13 @@ Item {
                   spacing: 4
 
                   DnButton {
+                    theme: root.theme
                     visible: root.openPath(driveCard.drive) !== ""
                     width: 48
                     height: 24
                     radius: 12
                     enabled: root.drives.busyPath === ""
-                    fillColor: Qt.rgba(1, 1, 1, 0.08)
+                    fillColor: root.t.hover
                     hoverColor: root.hoverFill
                     pressColor: root.pressFill
                     onClicked: root.openDrive(driveCard.drive)
@@ -1384,20 +1357,20 @@ Item {
                     Face {
                       anchors.centerIn: parent
                       text: "Open"
-                      color: "white"
-                      opacity: 0.88
-                      font.pixelSize: 10
+                      color: root.t.text
+                      font.pixelSize: Math.round(10 * t.fontScale)
                       font.weight: Font.DemiBold
                     }
                   }
 
                   DnButton {
+                    theme: root.theme
                     visible: root.mountAvailable(driveCard.drive)
                     width: 58
                     height: 24
                     radius: 12
                     enabled: root.drives.busyPath === ""
-                    fillColor: Qt.rgba(1, 1, 1, 0.08)
+                    fillColor: root.t.hover
                     hoverColor: root.hoverFill
                     pressColor: root.pressFill
                     onClicked: root.drives.mountDrive(driveCard.drive)
@@ -1405,20 +1378,20 @@ Item {
                     Face {
                       anchors.centerIn: parent
                       text: "Mount"
-                      color: "white"
-                      opacity: 0.88
-                      font.pixelSize: 10
+                      color: root.t.text
+                      font.pixelSize: Math.round(10 * t.fontScale)
                       font.weight: Font.DemiBold
                     }
                   }
 
                   DnButton {
+                    theme: root.theme
                     visible: root.unmountAvailable(driveCard.drive)
                     width: 68
                     height: 24
                     radius: 12
                     enabled: root.drives.busyPath === ""
-                    fillColor: Qt.rgba(1, 1, 1, 0.08)
+                    fillColor: root.t.hover
                     hoverColor: root.hoverFill
                     pressColor: root.pressFill
                     onClicked: root.drives.unmountDrive(driveCard.drive)
@@ -1426,20 +1399,20 @@ Item {
                     Face {
                       anchors.centerIn: parent
                       text: "Unmount"
-                      color: "white"
-                      opacity: 0.88
-                      font.pixelSize: 10
+                      color: root.t.text
+                      font.pixelSize: Math.round(10 * t.fontScale)
                       font.weight: Font.DemiBold
                     }
                   }
 
                   DnButton {
+                    theme: root.theme
                     visible: root.ejectAvailable(driveCard.drive)
                     width: 52
                     height: 24
                     radius: 12
                     enabled: root.drives.busyPath === ""
-                    fillColor: Qt.rgba(1, 1, 1, 0.08)
+                    fillColor: root.t.hover
                     hoverColor: root.hoverFill
                     pressColor: root.pressFill
                     onClicked: root.drives.ejectDrive(driveCard.drive)
@@ -1447,9 +1420,8 @@ Item {
                     Face {
                       anchors.centerIn: parent
                       text: "Eject"
-                      color: "white"
-                      opacity: 0.88
-                      font.pixelSize: 10
+                      color: root.t.text
+                      font.pixelSize: Math.round(10 * t.fontScale)
                       font.weight: Font.DemiBold
                     }
                   }
@@ -1474,20 +1446,20 @@ Item {
               anchors.left: parent.left
               anchors.verticalCenter: parent.verticalCenter
               text: "VPN"
-              color: "white"
-              opacity: 0.94
-              font.pixelSize: 13
+              color: root.t.text
+              font.pixelSize: Math.round(13 * t.fontScale)
               font.weight: Font.DemiBold
             }
 
             DnButton {
+              theme: root.theme
               anchors.right: parent.right
               anchors.verticalCenter: parent.verticalCenter
               width: 64
               height: 24
               radius: 12
               enabled: root.vpn.active && root.vpn.busyProvider === ""
-              fillColor: Qt.rgba(1, 1, 1, 0.08)
+              fillColor: root.t.hover
               hoverColor: root.hoverFill
               pressColor: root.pressFill
               onClicked: root.vpn.refresh()
@@ -1495,9 +1467,8 @@ Item {
               Face {
                 anchors.centerIn: parent
                 text: "Refresh"
-                color: "white"
-                opacity: 0.9
-                font.pixelSize: 10
+                color: root.t.text
+                font.pixelSize: Math.round(10 * t.fontScale)
                 font.weight: Font.DemiBold
               }
             }
@@ -1508,9 +1479,8 @@ Item {
             width: parent.width
             wrapMode: Text.WordWrap
             text: "Automatic VPN checks are off. Use Refresh to read status once."
-            color: "white"
-            opacity: 0.46
-            font.pixelSize: 10
+            color: root.t.muted
+            font.pixelSize: Math.round(10 * t.fontScale)
             font.weight: Font.Medium
           }
 
@@ -1518,9 +1488,8 @@ Item {
             visible: !root.vpn.loaded && !root.vpn.hasErrors && root.vpn.providers.length === 0 && root.vpn.actionError === ""
             width: parent.width
             text: "Reading VPN status..."
-            color: "white"
-            opacity: 0.48
-            font.pixelSize: 11
+            color: root.t.muted
+            font.pixelSize: Math.round(11 * t.fontScale)
             font.weight: Font.Medium
           }
 
@@ -1529,9 +1498,8 @@ Item {
             width: parent.width
             wrapMode: Text.WordWrap
             text: "No configured VPN providers"
-            color: "white"
-            opacity: 0.48
-            font.pixelSize: 11
+            color: root.t.muted
+            font.pixelSize: Math.round(11 * t.fontScale)
             font.weight: Font.Medium
           }
 
@@ -1542,7 +1510,7 @@ Item {
               width: vpnSection.width
               height: errorBody.implicitHeight + 16
               radius: 10
-              color: Qt.rgba(1.0, 0.3, 0.3, 0.10)
+              color: root.t.surface
 
               Face {
                 id: errorBody
@@ -1552,7 +1520,7 @@ Item {
                 wrapMode: Text.WordWrap
                 text: root.vpnErrorText(modelData)
                 color: root.errorColor
-                font.pixelSize: 11
+                font.pixelSize: Math.round(11 * t.fontScale)
                 font.weight: Font.Medium
               }
             }
@@ -1564,7 +1532,7 @@ Item {
             wrapMode: Text.WordWrap
             text: root.vpn.actionError
             color: root.errorColor
-            font.pixelSize: 11
+            font.pixelSize: Math.round(11 * t.fontScale)
             font.weight: Font.Medium
           }
 
@@ -1601,18 +1569,16 @@ Item {
                       width: parent.width
                       elide: Text.ElideRight
                       text: vpnCard.provider.name
-                      color: "white"
-                      opacity: 0.94
-                      font.pixelSize: 12
+                      color: root.t.text
+                      font.pixelSize: Math.round(12 * t.fontScale)
                       font.weight: Font.DemiBold
                     }
                     Face {
                       width: parent.width
                       elide: Text.ElideRight
                       text: Vpn.stateLabel(vpnCard.provider.state) || vpnCard.provider.state
-                      color: "white"
-                      opacity: 0.56
-                      font.pixelSize: 10
+                      color: root.t.muted
+                      font.pixelSize: Math.round(10 * t.fontScale)
                       font.weight: Font.Medium
                     }
                   }
@@ -1628,17 +1594,17 @@ Item {
                       visible: root.vpn.busyProvider === vpnCard.provider.id
                       anchors.centerIn: parent
                       text: (root.vpn.busyAction === "disconnect" ? "Disconnecting..." : "Connecting...")
-                      color: "white"
-                      opacity: 0.58
-                      font.pixelSize: 10
+                      color: root.t.muted
+                      font.pixelSize: Math.round(10 * t.fontScale)
                       font.weight: Font.DemiBold
                     }
 
                     DnButton {
+                      theme: root.theme
                       visible: root.vpn.busyProvider !== vpnCard.provider.id && Vpn.canConnect(vpnCard.provider)
                       anchors.fill: parent
                       enabled: root.vpn.busyProvider === ""
-                      fillColor: Qt.rgba(1, 1, 1, 0.10)
+                      fillColor: root.t.hover
                       hoverColor: root.hoverFill
                       pressColor: root.pressFill
                       onClicked: root.vpn.connect(vpnCard.provider.id)
@@ -1646,18 +1612,18 @@ Item {
                       Face {
                         anchors.centerIn: parent
                         text: "Connect"
-                        color: "white"
-                        opacity: 0.9
-                        font.pixelSize: 10
+                        color: root.t.text
+                        font.pixelSize: Math.round(10 * t.fontScale)
                         font.weight: Font.DemiBold
                       }
                     }
 
                     DnButton {
+                      theme: root.theme
                       visible: root.vpn.busyProvider !== vpnCard.provider.id && Vpn.canDisconnect(vpnCard.provider)
                       anchors.fill: parent
                       enabled: root.vpn.busyProvider === ""
-                      fillColor: Qt.rgba(1, 1, 1, 0.14)
+                      fillColor: root.t.selected
                       hoverColor: root.hoverFill
                       pressColor: root.pressFill
                       onClicked: root.vpn.disconnect(vpnCard.provider.id)
@@ -1665,9 +1631,8 @@ Item {
                       Face {
                         anchors.centerIn: parent
                         text: "Disconnect"
-                        color: "white"
-                        opacity: 0.9
-                        font.pixelSize: 10
+                        color: root.t.text
+                        font.pixelSize: Math.round(10 * t.fontScale)
                         font.weight: Font.DemiBold
                       }
                     }
@@ -1679,9 +1644,8 @@ Item {
                   width: parent.width
                   elide: Text.ElideRight
                   text: vpnCard.provider.server
-                  color: "white"
-                  opacity: 0.42
-                  font.pixelSize: 10
+                  color: root.t.muted
+                  font.pixelSize: Math.round(10 * t.fontScale)
                   font.weight: Font.Medium
                 }
               }
@@ -1715,8 +1679,11 @@ Item {
   // arrow keys step one unit. It draws only the value supplied by its source.
   component LevelSlider: Item {
     id: slider
+    property var theme: null
+    readonly property var t: theme ? theme.popups : defaultTheme.popups
+    Theme { id: defaultTheme }
     property real value: 0
-    property color fillColor: Qt.rgba(1, 1, 1, 0.7)
+    property color fillColor: slider.t.accent
     property bool enabled: true
     property real inset: 8
     signal moved(real value)
@@ -1728,6 +1695,16 @@ Item {
     activeFocusOnTab: true
 
     Rectangle {
+      anchors.fill: parent
+      anchors.margins: 1
+      radius: 8
+      color: "transparent"
+      border.width: 2
+      border.color: slider.t.focus
+      visible: slider.enabled && slider.activeFocus
+    }
+
+    Rectangle {
       id: track
       anchors.left: parent.left
       anchors.right: parent.right
@@ -1736,7 +1713,7 @@ Item {
       anchors.verticalCenter: parent.verticalCenter
       height: 6
       radius: 3
-      color: Qt.rgba(1, 1, 1, 0.14)
+      color: slider.t.track
 
       Rectangle {
         width: Math.max(0, Math.min(1, slider.value)) * track.width
@@ -1749,7 +1726,7 @@ Item {
         width: 14
         height: 18
         radius: 7
-        color: "white"
+        color: slider.t.text
         y: (track.height - height) / 2
         x: Math.max(0, Math.min(track.width - width,
           Math.max(0, Math.min(1, slider.value)) * track.width - width / 2))

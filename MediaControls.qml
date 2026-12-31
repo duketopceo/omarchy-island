@@ -16,11 +16,13 @@ import "Media.js" as Media
 // favorite button: MPRIS has no interoperable favorite operation.
 Item {
   id: controls
+  property var theme: null
+  readonly property var t: theme ? theme.popups : defaultTheme.popups
 
   property var activity: null
-  property color textColor: "#ffffff"
-  property color mutedColor: Qt.rgba(1, 1, 1, 0.60)
-  property color accentColor: "#ff9f0a"
+  property color textColor: controls.t.text
+  property color mutedColor: controls.t.muted
+  property color accentColor: controls.t.accent
   property string fontFamily: ""
   property real scrub: -1
 
@@ -39,7 +41,9 @@ Item {
     return Math.max(0, Math.min(1, pos / len))
   }
   readonly property string resolvedFont: controls.fontFamily
-  readonly property color activeFill: Qt.rgba(controls.accentColor.r, controls.accentColor.g, controls.accentColor.b, 0.18)
+  readonly property color activeFill: controls.t.selected
+
+  Theme { id: defaultTheme }
 
   implicitWidth: 304
   implicitHeight: controls.progressVisible ? 52 : 32
@@ -95,7 +99,7 @@ Item {
       textFormat: Text.PlainText
       color: controls.mutedColor
       font.family: controls.resolvedFont
-      font.pixelSize: 10
+      font.pixelSize: Math.round(10 * t.fontScale)
       horizontalAlignment: Text.AlignLeft
     }
 
@@ -109,7 +113,7 @@ Item {
       textFormat: Text.PlainText
       color: controls.mutedColor
       font.family: controls.resolvedFont
-      font.pixelSize: 10
+      font.pixelSize: Math.round(10 * t.fontScale)
       horizontalAlignment: Text.AlignRight
     }
 
@@ -128,7 +132,7 @@ Item {
         anchors.verticalCenter: parent.verticalCenter
         height: 3
         radius: 1.5
-        color: Qt.rgba(1, 1, 1, 0.16)
+        color: controls.t.track
       }
       Rectangle {
         anchors.left: parent.left
@@ -147,11 +151,22 @@ Item {
         radius: 4
         color: controls.accentColor
       }
+      Rectangle {
+        anchors.fill: parent
+        anchors.margins: -3
+        radius: 7
+        color: "transparent"
+        border.width: 2
+        border.color: controls.t.focus
+        visible: seekArea.activeFocus
+      }
       MouseArea {
         id: seekArea
         objectName: "seekBar"
         anchors.fill: parent
         enabled: controls.ctrl.canSeek
+        focus: enabled
+        activeFocusOnTab: true
         hoverEnabled: true
         cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
         onPressed: function(mouse) { controls.seekAt(mouse.x, track.width, false) }
@@ -174,6 +189,7 @@ Item {
     spacing: 2
 
     DnButton {
+      theme: controls.theme
       id: shuffleButton
       objectName: "shuffleButton"
       visible: controls.ctrl.canShuffle
@@ -194,12 +210,13 @@ Item {
         color: controls.ctrl.shuffle ? controls.accentColor : controls.textColor
         opacity: controls.ctrl.shuffle ? 1 : 0.82
         font.family: controls.resolvedFont
-        font.pixelSize: 9
+        font.pixelSize: Math.round(9 * t.fontScale)
         font.weight: Font.DemiBold
       }
     }
 
     DnButton {
+      theme: controls.theme
       id: previousButton
       objectName: "previousButton"
       visible: controls.ctrl.canPrevious
@@ -220,6 +237,7 @@ Item {
     }
 
     DnButton {
+      theme: controls.theme
       id: toggleButton
       objectName: "toggleButton"
       visible: controls.ctrl.canTogglePlaying
@@ -241,6 +259,7 @@ Item {
     }
 
     DnButton {
+      theme: controls.theme
       id: nextButton
       objectName: "nextButton"
       visible: controls.ctrl.canNext
@@ -261,6 +280,7 @@ Item {
     }
 
     DnButton {
+      theme: controls.theme
       id: loopButton
       objectName: "loopButton"
       visible: controls.ctrl.canLoop
@@ -281,12 +301,13 @@ Item {
         color: controls.ctrl.loopState !== "none" ? controls.accentColor : controls.textColor
         opacity: controls.ctrl.loopState !== "none" ? 1 : 0.82
         font.family: controls.resolvedFont
-        font.pixelSize: 9
+        font.pixelSize: Math.round(9 * t.fontScale)
         font.weight: Font.DemiBold
       }
     }
 
     DnButton {
+      theme: controls.theme
       id: rateButton
       objectName: "rateButton"
       visible: controls.ctrl.canRate
@@ -306,7 +327,7 @@ Item {
         color: Math.abs(controls.ctrl.rate - 1) > 1e-9 ? controls.accentColor : controls.textColor
         opacity: Math.abs(controls.ctrl.rate - 1) > 1e-9 ? 1 : 0.82
         font.family: controls.resolvedFont
-        font.pixelSize: 9
+        font.pixelSize: Math.round(9 * t.fontScale)
         font.weight: Font.DemiBold
       }
     }

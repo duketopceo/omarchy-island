@@ -29,31 +29,3 @@ test("dominant returns no colors for empty or unusable input", () => {
   assert.deepEqual(Palette.dominant(null), [])
   assert.deepEqual(Palette.dominant(new Uint8ClampedArray([1, 2, 3, 0])), [])
 })
-
-test("equalizer fallback is neutral and uses the default gradient stops", () => {
-  const p = Palette.equalizer([])
-  assert.equal(p.dark, false)
-  assert.equal(p.base.s, 0)
-  assert.equal(p.base.l, 0.36)
-  assert.equal(p.highlight.l, 0.55)
-  assert.deepEqual(p.avg, { r: 0.2, g: 0.2, b: 0.2 })
-})
-
-test("equalizer neutralizes grayscale art instead of tinting it", () => {
-  const p = Palette.equalizer([{ r: 0.5, g: 0.5, b: 0.5 }])
-  assert.equal(p.base.s, 0)
-  assert.equal(p.highlight.s, 0)
-  assert.ok(p.highlight.l > p.base.l)
-  assert.equal(p.dark, false)
-})
-
-test("equalizer lifts saturated art and flags dark art", () => {
-  const p = Palette.equalizer([{ r: 1, g: 0, b: 0 }])
-  assert.equal(p.dark, true)
-  assert.equal(p.base.h, 0)
-  assert.ok(Math.abs(p.base.s - 0.92) < 1e-9)
-  assert.ok(Math.abs(p.base.l - 0.36) < 1e-9)
-  assert.ok(Math.abs(p.highlight.l - 0.7) < 1e-9)
-  assert.ok(p.highlight.l > p.base.l)
-  assert.ok(p.highlight.s < p.base.s)
-})

@@ -7,7 +7,10 @@ import qs.Commons as Commons
 Item {
   id: bubble
 
+  property var theme: null
+  readonly property var t: theme ? theme.popups : defaultTheme.popups
   property var activity: null
+  Theme { id: defaultTheme }
   signal activated()
 
   readonly property var minimal: bubble.activity
@@ -24,9 +27,9 @@ Item {
     id: plate
     anchors.fill: parent
     radius: height / 2
-    color: Qt.rgba(0.05, 0.05, 0.06, 0.97)
+    color: bubble.t.surface
     border.width: 1
-    border.color: bubble.hovered ? Qt.rgba(1, 1, 1, 0.26) : Qt.rgba(1, 1, 1, 0.13)
+    border.color: bubble.hovered ? bubble.t.border : bubble.t.divider
 
     Row {
       id: row
@@ -39,8 +42,8 @@ Item {
         icon: true
         anchors.verticalCenter: parent.verticalCenter
         text: bubble.glyphText
-        color: "white"
-        font.pixelSize: 13
+        color: bubble.t.text
+        font.pixelSize: Math.round(13 * t.fontScale)
         font.weight: Font.Medium
       }
       Face {
@@ -48,8 +51,8 @@ Item {
         anchors.verticalCenter: parent.verticalCenter
         width: Math.min(implicitWidth, Math.max(0, bubble.width - 16 - (bubble.glyphText !== "" ? 18 : 0)))
         text: bubble.labelText
-        color: Qt.rgba(1, 1, 1, 0.9)
-        font.pixelSize: 12
+        color: bubble.t.text
+        font.pixelSize: Math.round(12 * t.fontScale)
         font.weight: Font.Medium
         elide: Text.ElideRight
         maximumLineCount: 1

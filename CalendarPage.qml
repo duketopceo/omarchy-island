@@ -7,6 +7,8 @@ import "Calendar.js" as Calendar
 // attached CalendarSource (or out as signals when mounted standalone).
 Item {
   id: page
+  property var theme: null
+  readonly property var t: theme ? theme.popups : defaultTheme.popups
 
   property var island: null
   property var source: null
@@ -25,6 +27,8 @@ Item {
   signal dismissRequested(string key)
   signal weekRequested(int offset)
   signal eventSelected(var event)
+
+  Theme { id: defaultTheme }
 
   readonly property var calSource: page.source ? page.source : (page.island && page.island.calendarSource ? page.island.calendarSource : null)
   readonly property var feed: Array.isArray(page.events) ? page.events : (page.calSource && Array.isArray(page.calSource.events) ? page.calSource.events : [])
@@ -185,12 +189,13 @@ Item {
       spacing: 8
 
       DnButton {
+        theme: page.theme
         width: 54
         height: 24
         radius: 8
-        fillColor: Qt.rgba(1, 1, 1, 0.07)
-        hoverColor: Qt.rgba(1, 1, 1, 0.13)
-        pressColor: Qt.rgba(1, 1, 1, 0.18)
+        fillColor: page.t.hover
+        hoverColor: page.t.selected
+        pressColor: page.t.pressed
         onClicked: page.back()
         Row {
           anchors.centerIn: parent
@@ -198,14 +203,14 @@ Item {
           Face {
             anchors.verticalCenter: parent.verticalCenter
             text: "‹"
-            color: "white"
-            font.pixelSize: 14
+            color: page.t.text
+            font.pixelSize: Math.round(14 * t.fontScale)
           }
           Face {
             anchors.verticalCenter: parent.verticalCenter
             text: "Back"
-            color: "white"
-            font.pixelSize: 11
+            color: page.t.text
+            font.pixelSize: Math.round(11 * t.fontScale)
             font.weight: Font.DemiBold
           }
         }
@@ -221,18 +226,20 @@ Item {
           height: 28
 
           DnButton {
+        theme: page.theme
             width: 24
             height: 24
             radius: 8
-            fillColor: Qt.rgba(1, 1, 1, 0.06)
-            hoverColor: Qt.rgba(1, 1, 1, 0.13)
+            fillColor: page.t.hover
+            hoverColor: page.t.selected
             onClicked: page.goWeek(-1)
             NotchIcon {
+              theme: page.theme
               anchors.centerIn: parent
               width: 11
               height: 11
               name: "prev"
-              color: "white"
+              color: page.t.text
               opacity: 0.85
             }
           }
@@ -240,25 +247,27 @@ Item {
           Face {
             anchors.verticalCenter: parent.verticalCenter
             text: page.rangeLabel
-            color: "white"
-            font.pixelSize: 12
+            color: page.t.text
+            font.pixelSize: Math.round(12 * t.fontScale)
             font.weight: Font.DemiBold
             textFormat: Text.PlainText
           }
 
           DnButton {
+        theme: page.theme
             width: 24
             height: 24
             radius: 8
-            fillColor: Qt.rgba(1, 1, 1, 0.06)
-            hoverColor: Qt.rgba(1, 1, 1, 0.13)
+            fillColor: page.t.hover
+            hoverColor: page.t.selected
             onClicked: page.goWeek(1)
             NotchIcon {
+              theme: page.theme
               anchors.centerIn: parent
               width: 11
               height: 11
               name: "next"
-              color: "white"
+              color: page.t.text
               opacity: 0.85
             }
           }
@@ -266,19 +275,20 @@ Item {
       }
 
       DnButton {
+        theme: page.theme
         id: todayButton
         visible: page.activeOffset !== 0
         width: 52
         height: 24
         radius: 12
-        fillColor: Qt.rgba(1, 1, 1, 0.08)
-        hoverColor: Qt.rgba(1, 1, 1, 0.15)
+        fillColor: page.t.hover
+        hoverColor: page.t.selected
         onClicked: page.goToday()
         Face {
           anchors.centerIn: parent
           text: "Today"
-          color: "white"
-          font.pixelSize: 10
+          color: page.t.text
+          font.pixelSize: Math.round(10 * t.fontScale)
           font.weight: Font.DemiBold
         }
       }
@@ -313,9 +323,8 @@ Item {
               horizontalAlignment: Text.AlignHCenter
               verticalAlignment: Text.AlignVCenter
               text: modelData.weekday
-              color: "white"
-              opacity: 0.48
-              font.pixelSize: 9
+              color: page.t.muted
+              font.pixelSize: Math.round(9 * t.fontScale)
               font.weight: Font.DemiBold
               textFormat: Text.PlainText
             }
@@ -341,6 +350,7 @@ Item {
                 model: weekRow.modelData
 
                 DnButton {
+        theme: page.theme
                   id: dayCell
                   required property var modelData
                   readonly property bool isSelected: page.selected === dayCell.modelData.start
@@ -349,9 +359,9 @@ Item {
                   width: page.gridW / 7
                   height: 44
                   radius: 10
-                  fillColor: dayCell.isSelected ? Qt.rgba(1, 1, 1, 0.1) : "transparent"
-                  hoverColor: Qt.rgba(1, 1, 1, 0.07)
-                  pressColor: Qt.rgba(1, 1, 1, 0.13)
+                  fillColor: dayCell.isSelected ? page.t.selected : "transparent"
+                  hoverColor: page.t.hover
+                  pressColor: page.t.selected
                   onClicked: page.selectDay(dayCell.modelData.start)
 
                   Rectangle {
@@ -360,12 +370,12 @@ Item {
                     width: 22
                     height: 22
                     radius: 11
-                    color: dayCell.isSelected ? "#0a84ff" : "transparent"
+                    color: dayCell.isSelected ? page.t.accent : "transparent"
                     Face {
                       anchors.centerIn: parent
                       text: String(dayCell.modelData.day)
-                      color: dayCell.isSelected ? "white" : (dayCell.modelData.today ? "#0a84ff" : Qt.rgba(1, 1, 1, 0.86))
-                      font.pixelSize: 11
+                      color: dayCell.isSelected ? page.t.accentText : (dayCell.modelData.today ? page.t.accent : page.t.text)
+                      font.pixelSize: Math.round(11 * t.fontScale)
                       font.weight: dayCell.isSelected ? Font.DemiBold : Font.Medium
                       textFormat: Text.PlainText
                     }
@@ -384,7 +394,7 @@ Item {
                         width: 3
                         height: 3
                         radius: 1.5
-                        color: "#0a84ff"
+                        color: page.t.accent
                         opacity: 0.9
                       }
                     }
@@ -395,9 +405,8 @@ Item {
                     anchors.horizontalCenter: parent.horizontalCenter
                     y: 33
                     text: Calendar.monthShort(dayCell.modelData.start)
-                    color: "white"
-                    opacity: 0.42
-                    font.pixelSize: 7
+                    color: page.t.muted
+                    font.pixelSize: Math.round(7 * t.fontScale)
                     font.weight: Font.Medium
                     textFormat: Text.PlainText
                   }
@@ -423,8 +432,8 @@ Item {
           Face {
             anchors.verticalCenter: parent.verticalCenter
             text: page.selectedLabel
-            color: "white"
-            font.pixelSize: 12
+            color: page.t.text
+            font.pixelSize: Math.round(12 * t.fontScale)
             font.weight: Font.DemiBold
             textFormat: Text.PlainText
           }
@@ -433,9 +442,8 @@ Item {
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
             text: page.dayEvents.length === 1 ? "1 event" : page.dayEvents.length + " events"
-            color: "white"
-            opacity: 0.45
-            font.pixelSize: 10
+            color: page.t.muted
+            font.pixelSize: Math.round(10 * t.fontScale)
             textFormat: Text.PlainText
           }
         }
@@ -470,14 +478,15 @@ Item {
               model: page.dayEvents
 
               DnButton {
+        theme: page.theme
                 id: eventRow
                 required property var modelData
                 width: dayList.width
                 height: 40
                 radius: 10
-                fillColor: Qt.rgba(1, 1, 1, 0.06)
-                hoverColor: Qt.rgba(1, 1, 1, 0.12)
-                pressColor: Qt.rgba(1, 1, 1, 0.17)
+                fillColor: page.t.hover
+                hoverColor: page.t.selected
+                pressColor: page.t.pressed
                 onClicked: page.openEvent(eventRow.modelData)
 
                 Rectangle {
@@ -486,7 +495,7 @@ Item {
                   width: 3
                   height: eventRow.height - 16
                   radius: 1.5
-                  color: "#0a84ff"
+                  color: page.t.accent
                   opacity: eventRow.modelData.allDay === true ? 0.6 : 1
                 }
 
@@ -499,8 +508,8 @@ Item {
                   Face {
                     width: parent.width
                     text: Calendar.eventTitle(eventRow.modelData.title)
-                    color: "white"
-                    font.pixelSize: 12
+                    color: page.t.text
+                    font.pixelSize: Math.round(12 * t.fontScale)
                     font.weight: Font.DemiBold
                     textFormat: Text.PlainText
                     elide: Text.ElideRight
@@ -509,9 +518,8 @@ Item {
                   Face {
                     width: parent.width
                     text: Calendar.eventWhen(eventRow.modelData)
-                    color: "white"
-                    opacity: 0.52
-                    font.pixelSize: 10
+                    color: page.t.muted
+                    font.pixelSize: Math.round(10 * t.fontScale)
                     textFormat: Text.PlainText
                     elide: Text.ElideRight
                     maximumLineCount: 1
@@ -531,8 +539,8 @@ Item {
 
           Face {
             text: "CALENDAR ERROR"
-            color: "#ff8a80"
-            font.pixelSize: 9
+            color: page.t.urgent
+            font.pixelSize: Math.round(9 * t.fontScale)
             font.weight: Font.DemiBold
             font.letterSpacing: 0.6
             textFormat: Text.PlainText
@@ -540,15 +548,16 @@ Item {
           Face {
             width: parent.width
             text: page.errorText
-            color: "#ff8a80"
+            color: page.t.urgent
             opacity: 0.92
-            font.pixelSize: 12
+            font.pixelSize: Math.round(12 * t.fontScale)
             textFormat: Text.PlainText
             wrapMode: Text.Wrap
           }
         }
 
         EmptyState {
+          theme: page.theme
           anchors.fill: parent
           anchors.topMargin: 28
           visible: page.errorText === "" && page.sourceOff
@@ -558,6 +567,7 @@ Item {
         }
 
         EmptyState {
+          theme: page.theme
           anchors.fill: parent
           anchors.topMargin: 28
           visible: page.errorText === "" && !page.sourceOff && page.loading
@@ -567,6 +577,7 @@ Item {
         }
 
         EmptyState {
+          theme: page.theme
           anchors.fill: parent
           anchors.topMargin: 28
           visible: page.errorText === "" && !page.sourceOff && !page.loading && page.calSource !== null && page.sourceName === "none"
@@ -576,6 +587,7 @@ Item {
         }
 
         EmptyState {
+          theme: page.theme
           anchors.fill: parent
           anchors.topMargin: 28
           visible: page.errorText === "" && !page.sourceOff && !page.loading
@@ -590,6 +602,7 @@ Item {
 
   EventDetail {
     id: detail
+    theme: page.theme
     anchors.fill: parent
     visible: page.detailEvent !== null
     event: page.detailEvent

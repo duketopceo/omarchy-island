@@ -102,6 +102,13 @@ function drop(width, height, topR, bottomR, shoulder, bandHeight, dropWidth) {
            lobeX: x0, lobeY: bh, fillet: fillet, fill: fill, rim: fill }
 }
 
+
+// Camera bridge: flat top flush with the display edge, straight sides,
+// rounded lower corners. Sits only over a matched physical cutout.
+function bridge(width, height, bottomR) {
+  return build(width, height, 0, bottomR, 1)
+}
+
 function _num(v) { return String(Math.round(v * 1000) / 1000) }
 
 // SVG path data for a segment list, for QtQuick.Shapes PathSvg.
@@ -118,5 +125,5 @@ function svg(segs) {
 
 if (typeof module !== "undefined") module.exports = {
   CLOSED_TOP: CLOSED_TOP, CLOSED_BOTTOM: CLOSED_BOTTOM, OPEN_TOP: OPEN_TOP, OPEN_BOTTOM: OPEN_BOTTOM,
-  build: build, drop: drop, svg: svg
+  build: build, drop: drop, bridge: bridge, svg: svg
 }

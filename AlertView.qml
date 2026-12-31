@@ -6,11 +6,13 @@ import QtQuick 6.11
 Item {
   id: view
   objectName: "alertView"
+  property var theme: null
+  readonly property var t: theme ? theme.notifications : defaultTheme.notifications
   property var alert: null
+  Theme { id: defaultTheme }
   readonly property bool charging: view.alert !== null && (view.alert.kind === "charging" || view.alert.kind === "battery")
   readonly property real level: view.charging ? Math.max(0, Math.min(1, Number(view.alert.level) || 0)) : 0
   readonly property string percent: view.alert ? Math.round(view.level * 100) + "%" : ""
-  readonly property color tint: view.level <= 0.2 ? "#ff453a" : "#34c759"
   readonly property var actions: view.alert && Array.isArray(view.alert.actions) ? view.alert.actions : []
   readonly property var joinAction: view._action("join")
   readonly property var dismissAction: view._action("dismiss")
@@ -37,18 +39,20 @@ Item {
     title: view.alert ? String(view.alert.title || "Charging") : "Charging"
     level: view.level
     percentText: view.percent
+    theme: view.theme
   }
 
   Item {
     visible: !view.charging
     anchors.fill: parent
     NotchIcon {
+      theme: view.theme
       id: glyph
       x: 16
       anchors.verticalCenter: parent.verticalCenter
       width: 17; height: 17
       name: view.alert && view.alert.kind === "bluetooth" ? "headphones" : (view.alert && view.alert.kind === "shelf" ? "shelf" : (view.alert && view.alert.kind === "calendar" ? "calendar" : "messages"))
-      color: Qt.rgba(1, 1, 1, 0.86)
+      color: view.t.text
     }
     Face {
       anchors.left: glyph.right
@@ -57,8 +61,8 @@ Item {
       anchors.rightMargin: view.hasActions ? 6 : 12
       anchors.verticalCenter: parent.verticalCenter
       text: view.alert ? String(view.alert.title || "") : ""
-      color: "white"
-      font.pixelSize: 14
+      color: view.t.text
+      font.pixelSize: Math.round(14 * t.fontScale)
       font.weight: Font.Medium
       elide: Text.ElideRight
     }
@@ -70,8 +74,8 @@ Item {
       anchors.verticalCenter: parent.verticalCenter
       width: Math.min(implicitWidth, parent.width * 0.46)
       text: view.alert ? String(view.alert.detail || "") : ""
-      color: Qt.rgba(1, 1, 1, 0.55)
-      font.pixelSize: 14
+      color: view.t.muted
+      font.pixelSize: Math.round(14 * t.fontScale)
       font.weight: Font.Medium
       elide: Text.ElideRight
       horizontalAlignment: Text.AlignRight
@@ -89,16 +93,17 @@ Item {
         width: joinLabel.implicitWidth + 12
         height: 20
         radius: 6
-        fillColor: Qt.rgba(1, 1, 1, 0.12)
-        hoverColor: Qt.rgba(1, 1, 1, 0.2)
-        pressColor: Qt.rgba(1, 1, 1, 0.28)
+        theme: view.theme
+        fillColor: view.t.selected
+        hoverColor: view.t.hover
+        pressColor: view.t.pressed
         onClicked: if (view.canJoin) view.joinRequested(String(view.joinAction.url))
         Face {
           id: joinLabel
           anchors.centerIn: parent
           text: "Join"
-          color: "white"
-          font.pixelSize: 10
+          color: view.t.text
+          font.pixelSize: Math.round(10 * t.fontScale)
           font.weight: Font.DemiBold
           textFormat: Text.PlainText
         }
@@ -109,16 +114,17 @@ Item {
         width: dismissLabel.implicitWidth + 12
         height: 20
         radius: 6
-        fillColor: Qt.rgba(1, 1, 1, 0.08)
-        hoverColor: Qt.rgba(1, 1, 1, 0.16)
-        pressColor: Qt.rgba(1, 1, 1, 0.24)
+        theme: view.theme
+        fillColor: view.t.hover
+        hoverColor: view.t.selected
+        pressColor: view.t.pressed
         onClicked: if (view.canDismiss) view.dismissRequested(String(view.dismissAction.key))
         Face {
           id: dismissLabel
           anchors.centerIn: parent
           text: "Dismiss"
-          color: "white"
-          font.pixelSize: 10
+          color: view.t.text
+          font.pixelSize: Math.round(10 * t.fontScale)
           font.weight: Font.DemiBold
           textFormat: Text.PlainText
         }

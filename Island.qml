@@ -14,6 +14,8 @@ import "Calendar.js" as Calendar
 import "Timer.js" as TimerLogic
 import "Record.js" as Record
 import "Audio.js" as Audio
+import "DisplayState.js" as DisplayState
+import "Activity.js" as Activity
 import "SystemControls.js" as SystemControls
 
 // The Island's service (the plugin's only entry point): loads settings and the
@@ -28,22 +30,24 @@ Item {
 
   property var shell: null
   property var manifest: null
-  // True while any screen's card is shown; kept up to date by the windows.
-  property bool opened: false
-  // The pages open cards are showing now, e.g. ["music"]; kept up to date by the windows.
-  property var openPages: []
-  function pageOpen(id) { return root.openPages.indexOf(id) >= 0 }
-  // The System page's live visibility and section, kept by Card so global
-  // drives/VPN sources know when their section is on screen.
-  property bool systemViewLive: false
-  property string systemSection: "controls"
-  function setSystemView(live, section) {
-    var on = live === true
-    var s = section === undefined || section === null || String(section) === "" ? "controls" : String(section)
-    if (root.systemViewLive === on && root.systemSection === s) return
-    root.systemViewLive = on
-    root.systemSection = s
+  // One root display state owns the card, keyboard focus, and transient
+  // targets. These read-only values derive from the owner window.
+  property var displayState: DisplayState.initial([])
+  property int windowsRevision: 0
+  readonly property var ownerWindow: {
+    root.windowsRevision
+    return root.windowFor(DisplayState.ownerOf(root.displayState))
   }
+  readonly property bool opened: !!root.ownerWindow && root.ownerWindow.cardShown &&
+    !root.ownerWindow.destroying && !root.ownerWindow.fullscreenNow
+  readonly property var openPages: root.opened ? [root.ownerWindow.page] : []
+  function pageOpen(id) { return root.openPages.indexOf(id) >= 0 }
+  readonly property bool systemViewLive: root.opened && root.ownerWindow.page === "system"
+  readonly property string systemSection: root.ownerWindow ? String(root.ownerWindow.systemSection || "controls") : "controls"
+  readonly property string promoted: DisplayState.promotedOf(root.displayState)
+  property string ipcTargetName: ""
+  function promotedId() { return root.promoted }
+  function ipcSelected(name) { return name !== "" && root.ipcTargetName === name }
 
   readonly property string pluginId: manifest && manifest.id ? String(manifest.id) : "io.github.duketopceo.island"
 
@@ -67,6 +71,9 @@ Item {
   Component.onCompleted: {
     clock.interval = root.msToNextMinute()
     clock.restart()
+    root.reconcileScreens()
+    root.updateFocused()
+    root.updatePointer()
     Hyprland.refreshToplevels()
     hyprSettle.restart()
   }
@@ -276,6 +283,7 @@ Item {
         automatic: true
       })
     }
+    root.syncAlertState()
   }
   // Automatic transient alerts are queued by event identity and suppressed
   // while Omarchy DND is on; suppression records the event key as consumed so
@@ -299,6 +307,8 @@ Item {
       dnd: false,
       automatic: false
     })
+    root.updateFocused()
+    root.syncAlertState()
   }
   // Sample alerts for live checks and previews: `preview charging`.
   function previewAlert(kind) {
@@ -569,16 +579,19 @@ Item {
     shelf: shelf.live,
     system: root.systemViewLive
   })
+  onDisplayStateChanged: root.windowsRevision++
 
   onOpenedChanged: {
     reminder.refresh()
     dnd.refresh()
     if (root.opened) {
+      if (root.displayState.bubble.active) root.displayState = DisplayState.clearBubble(root.displayState, "")
       if (shelf.enabled) shelf.refresh()
       if (calendar.enabled) calendar.refresh()
     } else {
       // Browsed weeks are card-local; never leak them into the activity.
       calendar.reset()
+      root.syncBubbleState()
     }
   }
 
@@ -589,7 +602,56 @@ Item {
                                      reminder.activity, shelf.activity,
                                      drivesGlobal.activity, root.focusActivity]
   property real activityClock: Date.now()
-  onActivitiesChanged: root.activityClock = Date.now()
+  onActivitiesChanged: {
+    root.syncHudState()
+    root.syncBubbleState()
+    root.activityClock = Date.now()
+  }
+  property string hudKey: ""
+  property string bubbleKey: ""
+  function syncHudState() {
+    var a = hud.activity
+    var key = a && a.active === true ? String(a.kind || "") + ":" + String(a.until || 0) + ":" + String(a.text || "") : ""
+    if (!DisplayState.needsTransientSync(root.displayState, "hud", key, root.hudKey)) return
+    root.hudKey = key
+    root.displayState = key === "" ? DisplayState.clearHud(root.displayState, "")
+      : DisplayState.showHud(root.displayState, key)
+  }
+  function syncBubbleState() {
+    if (root.opened) {
+      if (root.displayState.bubble.active) root.displayState = DisplayState.clearBubble(root.displayState, "")
+      return
+    }
+    var lay = Activity.layout(root.activities, [], false, root.activityClock, root.promoted)
+    var a = lay && lay.second ? lay.second : null
+    var key = a && a.id ? String(a.id) + ":" + String(a.until || a.timerSeconds || a.text || "") : ""
+    if (!DisplayState.needsTransientSync(root.displayState, "bubble", key, root.bubbleKey)) return
+    root.bubbleKey = key
+    root.displayState = key === "" ? DisplayState.clearBubble(root.displayState, "")
+      : DisplayState.showBubble(root.displayState, key)
+  }
+  function activitiesFor(screen) {
+    var list = root.activities
+    if (root.hudKey === "" || DisplayState.hudFor(root.displayState, screen)) return list
+    var out = []
+    for (var i = 0; i < list.length; i++) {
+      var a = list[i]
+      if (a && a.id === "hud" && a.active === true) {
+        out.push({ id: "hud", active: false, priority: a.priority, text: "", card: "",
+                   kind: "", until: 0, native: false, icon: "", message: "" })
+      } else out.push(a)
+    }
+    return out
+  }
+  function bubbleFor(screen) { return DisplayState.bubbleFor(root.displayState, screen) }
+  function promoteBubble(screen, id) {
+    root.displayState = DisplayState.promote(root.displayState, String(id || ""))
+    root.windowsRevision++
+  }
+  function clearPromotion() {
+    root.displayState = DisplayState.clearPromotion(root.displayState)
+    root.windowsRevision++
+  }
 
   // One entry point for card controls and IPC. Returns "ok" or "unknown".
   function act(id, action, value) {
@@ -667,6 +729,12 @@ Item {
     target: Hyprland
     function onRawEvent(event) {
       if (Fullscreen.isRefreshEvent(event.name)) hyprRefresh.restart()
+      var n = String(event && event.name || "")
+      if (n.indexOf("monitor") === 0 || n.indexOf("focusedmon") === 0) {
+        root.reconcileScreens()
+        root.updateFocused()
+        root.updatePointer()
+      }
     }
   }
   // Debounce a fullscreen burst (100 ms), then let Hyprland's IPC answer land
@@ -692,19 +760,118 @@ Item {
     }
   }
 
-  function refreshOpened() {
-    var any = false
-    var pages = []
-    var list = windows.instances
-    for (var i = 0; i < list.length; i++) {
-      if (!list[i].cardShown || list[i].destroying || list[i].fullscreenNow) continue
-      any = true
-      if (pages.indexOf(list[i].page) < 0) pages.push(list[i].page)
-    }
-    if (pages.join(",") !== root.openPages.join(",")) root.openPages = pages
-    root.opened = any
+  function refreshOpened() { root.windowsRevision++ }
+  function screenNames() {
+    var out = []
+    for (var i = 0; i < Quickshell.screens.length; i++)
+      out.push(String(Quickshell.screens[i].name || ""))
+    return out
   }
-
+  function reconcileScreens() {
+    root.displayState = DisplayState.reconcile(root.displayState, root.screenNames())
+    root.windowsRevision++
+  }
+  function windowName(win) {
+    if (!win) return ""
+    if (win.stableScreenName) return String(win.stableScreenName)
+    if (win.screenName) return String(win.screenName)
+    return win.screen ? String(win.screen.name || "") : ""
+  }
+  function registerWindow(win) {
+    var name = root.windowName(win)
+    if (name !== "") root.displayState = DisplayState.registerScreen(root.displayState, name)
+    root.windowsRevision++
+    root.updateFocused()
+    root.syncAlertState()
+    root.syncHudState()
+    root.syncBubbleState()
+  }
+  function unregisterWindow(win) {
+    var name = root.windowName(win)
+    if (name !== "") root.displayState = DisplayState.unregisterScreen(root.displayState, name)
+    root.windowsRevision++
+  }
+  function claimCard(win) {
+    var name = root.windowName(win)
+    if (name === "") return
+    if (root.displayState.owner && root.displayState.owner !== name) {
+      var old = root.windowFor(root.displayState.owner)
+      if (old && old !== win) old.send("ipcClose")
+    }
+    root.updateFocused()
+    root.displayState = DisplayState.claimOwner(root.displayState, name)
+    root.windowsRevision++
+  }
+  function releaseCard(win) {
+    var name = root.windowName(win)
+    if (root.displayState.owner !== name) return
+    root.displayState = DisplayState.releaseOwner(root.displayState, name)
+    root.windowsRevision++
+  }
+  function geometryChanged(name) {
+    root.displayState = DisplayState.geometryChanged(root.displayState, name)
+    root.windowsRevision++
+  }
+  function setFullscreen(name, on) {
+    root.displayState = DisplayState.setFullscreen(root.displayState, name, on === true)
+    root.windowsRevision++
+  }
+  function isOwner(name) { return DisplayState.isOwner(root.displayState, name) }
+  function isTarget(name) { return DisplayState.isTarget(root.displayState, name) }
+  function alertFor(name) { return DisplayState.alertFor(root.displayState, name) }
+  function updateFocused() {
+    var m = Hyprland.focusedMonitor
+    var name = m ? String(m.name || "") : ""
+    if (name !== root.displayState.focused) {
+      root.displayState = DisplayState.setFocusedMonitor(root.displayState, name)
+    }
+  }
+  function updatePointer() {
+    root.readCursor(function(pos) {
+      var focused = Hyprland.focusedMonitor
+      var name = Screens.pick(root.screenRects(), pos, focused ? String(focused.name) : "")
+      if (name !== root.displayState.pointer) {
+        root.displayState = DisplayState.setPointerMonitor(root.displayState, name)
+      }
+      root.syncAlertState()
+    })
+  }
+  property bool syncingAlert: false
+  Timer {
+    id: alertRootTimer
+    interval: 100
+    repeat: false
+    onTriggered: root.syncAlertState()
+  }
+  function syncAlertState() {
+    if (root.syncingAlert) return
+    root.syncingAlert = true
+    root.updateFocused()
+    var now = Date.now()
+    var a = Alert.current(root.alertModel, now)
+    var st = root.displayState
+    if (!a) {
+      if (st.alert.active) st = DisplayState.clearAlert(st, "")
+      var wait = 0
+      var items = root.alertModel && root.alertModel.items ? root.alertModel.items : []
+      for (var i = 0; i < items.length; i++) {
+        if (items[i].at > now && (wait === 0 || items[i].at - now < wait)) wait = items[i].at - now
+      }
+      if (wait > 0) { alertRootTimer.interval = Math.max(1, wait + 20); alertRootTimer.restart() }
+    } else {
+      var key = String(a.key || "") !== "" ? String(a.key) : "id:" + String(a.id)
+      if (!st.alert.active || st.alert.id !== key) {
+        if (st.alert.active) st = DisplayState.clearAlert(st, "")
+        if (!DisplayState.isAlertConsumed(st, key)) st = DisplayState.showAlert(st, key)
+      }
+      var target = st.alert.active ? root.windowFor(st.alert.screen) : null
+      if (target && (target.cardShown || target.fullscreenNow)) st = DisplayState.clearAlert(st, key)
+      alertRootTimer.interval = Math.max(1, a.until - now + 20)
+      alertRootTimer.restart()
+    }
+    if (st !== root.displayState) root.displayState = st
+    root.syncingAlert = false
+  }
   function windowFor(name) {
     var list = windows.instances
     for (var i = 0; i < list.length; i++) if (list[i].screen && list[i].screen.name === name) return list[i]
@@ -726,6 +893,7 @@ Item {
     root.readCursor(function(pos) {
       var focused = Hyprland.focusedMonitor
       var name = Screens.pick(root.screenRects(), pos, focused ? String(focused.name) : "")
+      root.ipcTargetName = name
       var win = name ? root.windowFor(name) : null
       if (win) fn(win)
     })

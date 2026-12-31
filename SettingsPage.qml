@@ -7,6 +7,8 @@ import "SettingsGroups.js" as SettingsGroups
 // through the root's saveSettings() into the plugin's shell.json entry.
 Item {
   id: page
+  property var theme: null
+  readonly property var t: theme ? theme.popups : defaultTheme.popups
 
   property var island: null
   property string lastResult: ""
@@ -21,6 +23,8 @@ Item {
 
   signal contentHeightChanged()
   signal systemRequested()
+
+  Theme { id: defaultTheme }
 
   function current(key) {
     return page.island && page.island.settings ? page.island.settings[key] === true : SettingsGroups.defaultFor(key)
@@ -52,9 +56,9 @@ Item {
     signal toggled()
     height: 36
     radius: 10
-    fillColor: Qt.rgba(1, 1, 1, 0.06)
-    hoverColor: Qt.rgba(1, 1, 1, 0.10)
-    pressColor: Qt.rgba(1, 1, 1, 0.15)
+    fillColor: row.t.hover
+    hoverColor: row.t.hover
+    pressColor: row.t.pressed
     onClicked: row.toggled()
 
     Face {
@@ -64,9 +68,9 @@ Item {
       anchors.rightMargin: 8
       anchors.verticalCenter: parent.verticalCenter
       text: row.label
-      color: "white"
+      color: row.t.text
       opacity: 0.92
-      font.pixelSize: 12
+      font.pixelSize: Math.round(12 * t.fontScale)
       font.weight: Font.Medium
       elide: Text.ElideRight
     }
@@ -77,14 +81,14 @@ Item {
       anchors.rightMargin: 10
       anchors.verticalCenter: parent.verticalCenter
       width: 34; height: 20; radius: 10
-      color: row.checked ? "#30d158" : Qt.rgba(1, 1, 1, 0.18)
+      color: row.checked ? row.t.positive : row.t.track
       Behavior on color { ColorAnimation { duration: 120 } }
 
       Rectangle {
         width: 16; height: 16; radius: 8
         y: 2
         x: row.checked ? track.width - width - 2 : 2
-        color: "white"
+        color: row.checked ? row.t.accentText : row.t.text
         Behavior on x { NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
       }
     }
@@ -92,13 +96,16 @@ Item {
 
   component ChoiceRow: Rectangle {
     id: row
+    property var theme: null
+    readonly property var t: theme ? theme.popups : defaultTheme.popups
+    Theme { id: defaultTheme }
     property string label: ""
     property var options: []
     property var value: undefined
     signal chosen(var next)
     height: 36
     radius: 10
-    color: Qt.rgba(1, 1, 1, 0.06)
+    color: row.t.hover
 
     Face {
       anchors.left: parent.left
@@ -107,9 +114,9 @@ Item {
       anchors.rightMargin: 8
       anchors.verticalCenter: parent.verticalCenter
       text: row.label
-      color: "white"
+      color: row.t.text
       opacity: 0.92
-      font.pixelSize: 12
+      font.pixelSize: Math.round(12 * t.fontScale)
       font.weight: Font.Medium
       elide: Text.ElideRight
     }
@@ -126,22 +133,22 @@ Item {
 
         DnButton {
           id: choiceButton
+          theme: row.theme
           required property var modelData
           readonly property bool active: row.value === modelData.value
           width: Math.max(48, choiceLabel.implicitWidth + 16)
           height: 26
           radius: 13
-          fillColor: choiceButton.active ? Qt.rgba(1, 1, 1, 0.18) : "transparent"
-          hoverColor: Qt.rgba(1, 1, 1, 0.10)
-          pressColor: Qt.rgba(1, 1, 1, 0.20)
+          fillColor: choiceButton.active ? row.t.selected : "transparent"
+          hoverColor: row.t.hover
+          pressColor: row.t.pressed
           onClicked: row.chosen(modelData.value)
           Face {
             id: choiceLabel
             anchors.centerIn: parent
             text: choiceButton.modelData.label
-            color: "white"
-            opacity: choiceButton.active ? 1 : 0.62
-            font.pixelSize: 11
+            color: choiceButton.active ? row.t.text : row.t.muted
+            font.pixelSize: Math.round(11 * t.fontScale)
             font.weight: choiceButton.active ? Font.DemiBold : Font.Medium
           }
         }
@@ -151,6 +158,9 @@ Item {
 
   component DelayStepper: Item {
     id: stepper
+    property var theme: null
+    readonly property var t: theme ? theme.popups : defaultTheme.popups
+    Theme { id: defaultTheme }
     property string label: ""
     property string unit: "ms"
     property int value: 0
@@ -166,9 +176,8 @@ Item {
       anchors.rightMargin: 6
       anchors.verticalCenter: parent.verticalCenter
       text: stepper.label
-      color: "white"
-      opacity: 0.78
-      font.pixelSize: 12
+      color: stepper.t.muted
+      font.pixelSize: Math.round(12 * t.fontScale)
       font.weight: Font.Medium
       elide: Text.ElideRight
     }
@@ -181,17 +190,18 @@ Item {
       spacing: 4
 
       DnButton {
+          theme: stepper.theme
         width: 24; height: 24; radius: 7
         enabled: stepper.value > stepper.from
-        fillColor: Qt.rgba(1, 1, 1, 0.07)
-        hoverColor: Qt.rgba(1, 1, 1, 0.13)
-        pressColor: Qt.rgba(1, 1, 1, 0.18)
+        fillColor: stepper.t.hover
+        hoverColor: stepper.t.selected
+        pressColor: stepper.t.selected
         onClicked: stepper.changed(Math.max(stepper.from, stepper.value - stepper.step))
         Face {
           anchors.centerIn: parent
           text: "\u2212"
-          color: "white"
-          font.pixelSize: 15
+          color: stepper.t.text
+          font.pixelSize: Math.round(15 * t.fontScale)
           font.weight: Font.Medium
         }
       }
@@ -202,24 +212,25 @@ Item {
         horizontalAlignment: Text.AlignHCenter
         verticalAlignment: Text.AlignVCenter
         text: stepper.value + " " + stepper.unit
-        color: "white"
-        font.pixelSize: 12
+        color: stepper.t.text
+        font.pixelSize: Math.round(12 * t.fontScale)
         font.weight: Font.DemiBold
         font.features: { "tnum": 1 }
       }
 
       DnButton {
+          theme: stepper.theme
         width: 24; height: 24; radius: 7
         enabled: stepper.value < stepper.to
-        fillColor: Qt.rgba(1, 1, 1, 0.07)
-        hoverColor: Qt.rgba(1, 1, 1, 0.13)
-        pressColor: Qt.rgba(1, 1, 1, 0.18)
+        fillColor: stepper.t.hover
+        hoverColor: stepper.t.selected
+        pressColor: stepper.t.selected
         onClicked: stepper.changed(Math.min(stepper.to, stepper.value + stepper.step))
         Face {
           anchors.centerIn: parent
           text: "+"
-          color: "white"
-          font.pixelSize: 14
+          color: stepper.t.text
+          font.pixelSize: Math.round(14 * t.fontScale)
           font.weight: Font.Medium
         }
       }
@@ -256,22 +267,22 @@ Item {
         Repeater {
           model: SettingsGroups.GROUPS
           DnButton {
+            theme: page.theme
             required property var modelData
             readonly property bool active: page.selectedGroup === modelData.id
             width: Math.max(56, groupLabel.implicitWidth + 16)
             height: 28
             radius: 14
-            fillColor: active ? Qt.rgba(1, 1, 1, 0.16) : "transparent"
-            hoverColor: Qt.rgba(1, 1, 1, 0.08)
-            pressColor: Qt.rgba(1, 1, 1, 0.18)
+            fillColor: active ? page.t.selected : "transparent"
+            hoverColor: page.t.hover
+            pressColor: page.t.selected
             onClicked: page.selectedGroup = modelData.id
             Face {
               id: groupLabel
               anchors.centerIn: parent
               text: modelData.title
-              color: "white"
-              opacity: parent.active ? 1 : 0.58
-              font.pixelSize: 11
+              color: parent.active ? page.t.text : page.t.muted
+              font.pixelSize: Math.round(11 * t.fontScale)
               font.weight: parent.active ? Font.DemiBold : Font.Medium
             }
           }
@@ -294,8 +305,8 @@ Item {
 
           Face {
             text: group.groupTitle
-            color: Qt.rgba(1, 1, 1, 0.52)
-            font.pixelSize: 11
+            color: page.t.muted
+            font.pixelSize: Math.round(11 * t.fontScale)
             font.weight: Font.DemiBold
           }
 
@@ -310,6 +321,7 @@ Item {
               model: group.toggles
 
               ToggleRow {
+                theme: page.theme
                 required property var modelData
                 width: (togglesGrid.width - togglesGrid.columnSpacing) / 2
                 label: modelData.label
@@ -322,13 +334,14 @@ Item {
 
           DnButton {
             id: systemControlsButton
+            theme: page.theme
             visible: group.groupId === "system"
             width: parent.width
             height: visible ? 38 : 0
             radius: 10
-            fillColor: Qt.rgba(1, 1, 1, 0.06)
-            hoverColor: Qt.rgba(1, 1, 1, 0.10)
-            pressColor: Qt.rgba(1, 1, 1, 0.15)
+            fillColor: page.t.hover
+            hoverColor: page.t.hover
+            pressColor: page.t.pressed
             onClicked: page.systemRequested()
 
             Face {
@@ -336,9 +349,8 @@ Item {
               anchors.leftMargin: 12
               anchors.verticalCenter: parent.verticalCenter
               text: "System Controls"
-              color: "white"
-              opacity: 0.92
-              font.pixelSize: 12
+              color: page.t.text
+              font.pixelSize: Math.round(12 * t.fontScale)
               font.weight: Font.Medium
             }
             Face {
@@ -346,9 +358,8 @@ Item {
               anchors.rightMargin: 12
               anchors.verticalCenter: parent.verticalCenter
               text: "Open"
-              color: "white"
-              opacity: 0.48
-              font.pixelSize: 11
+              color: page.t.muted
+              font.pixelSize: Math.round(11 * t.fontScale)
               font.weight: Font.Medium
             }
           }
@@ -357,6 +368,7 @@ Item {
             model: group.choices
 
             ChoiceRow {
+              theme: page.theme
               required property var modelData
               width: parent.width
               label: modelData.label
@@ -375,7 +387,7 @@ Item {
             width: parent.width
             height: visible ? 96 : 0
             radius: 10
-            color: Qt.rgba(1, 1, 1, 0.06)
+            color: page.t.hover
 
             Column {
               anchors.fill: parent
@@ -387,6 +399,7 @@ Item {
                 spacing: 8
 
                 DelayStepper {
+                  theme: page.theme
                   width: (parent.width - parent.spacing) / 2
                   height: parent.height
                   label: "Open delay"
@@ -395,6 +408,7 @@ Item {
                   onChanged: function(next) { page.commit({ openDelay: next }) }
                 }
                 DelayStepper {
+                  theme: page.theme
                   width: (parent.width - parent.spacing) / 2
                   height: parent.height
                   label: "Close delay"
@@ -410,6 +424,7 @@ Item {
                 spacing: 8
 
                 DelayStepper {
+                  theme: page.theme
                   width: (parent.width - parent.spacing) / 2
                   height: parent.height
                   label: "Animation scale"
@@ -430,8 +445,8 @@ Item {
         wrapMode: Text.WordWrap
         maximumLineCount: 3
         text: "Volume shows here once Omarchy's OSD is off (omarchy-plugin-disable omarchy.osd)."
-        color: Qt.rgba(1, 1, 1, 0.5)
-        font.pixelSize: 11
+        color: page.t.muted
+        font.pixelSize: Math.round(11 * t.fontScale)
       }
 
       Face {
@@ -440,8 +455,8 @@ Item {
         wrapMode: Text.WordWrap
         maximumLineCount: 3
         text: "Enable the Island plugin first: there is no settings entry to save to yet."
-        color: Qt.rgba(1, 1, 1, 0.5)
-        font.pixelSize: 11
+        color: page.t.muted
+        font.pixelSize: Math.round(11 * t.fontScale)
       }
     }
   }
@@ -453,8 +468,8 @@ Item {
     visible: !flick.atYEnd
     enabled: false
     gradient: Gradient {
-      GradientStop { position: 0; color: Qt.rgba(0, 0, 0, 0) }
-      GradientStop { position: 1; color: "black" }
+      GradientStop { position: 0; color: "transparent" }
+      GradientStop { position: 1; color: page.t.surface }
     }
   }
 }

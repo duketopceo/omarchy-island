@@ -14,6 +14,8 @@ import "Motion.js" as Motion
 Item {
   id: card
   clip: true
+  property var theme: null
+  readonly property var t: theme ? theme.popups : defaultTheme.popups
 
   property date now: new Date()
   property string page: "music"
@@ -25,7 +27,7 @@ Item {
   // Set by the hosting window: true only while the card is actually open.
   property bool cardActive: false
   property bool fullscreen: false
-  property color tint: Commons.Color.accent
+  property color tint: card.t.accent
   property int band: 32
   property int cameraWidth: 186
   property real cornerTop: 24
@@ -108,14 +110,18 @@ Item {
     }
   }
 
-  readonly property int headerH: (card.band > 0 ? card.band : 32) + 40
+  Theme { id: defaultTheme }
+
+  // Utility chrome keeps a minimum 32 px tab band even when the top bar is thinner.
+  readonly property int headerBand: Math.max(32, card.band > 0 ? card.band : 32)
+  readonly property int headerH: card.headerBand + 40
   readonly property int headerX: Layout.utility.pad
   readonly property int sidePad: Layout.utility.pad
   readonly property int bottomPad: Layout.utility.bottomPad
   readonly property int tabHeight: 28
   readonly property int homeMinH: 190
   readonly property bool utilitySurface: card.surface === "utility"
-  readonly property color textColor: Commons.Color.popups.text
+  readonly property color textColor: card.t.text
 
   readonly property var leftTabs: {
     var out = []
@@ -134,6 +140,7 @@ Item {
   property string previousPage: "music"
   property string remindersReturnPage: "music"
   property string systemReturnPage: "music"
+  readonly property string systemSection: systemPage ? String(systemPage.section || "controls") : "controls"
   readonly property string currentKey: card.surface + ":" + card.page
   function fadeFor(key) { return Commons.Style.duration(card.currentKey === key ? 150 : 80) }
   function delayFor(key) { return Commons.Style.duration(card.currentKey === key ? 70 : 0) }
@@ -162,9 +169,8 @@ Item {
     return systemPage.requestFocusConfirm()
   }
   function syncSystemView() {
-    if (!card.island || typeof card.island.setSystemView !== "function") return
-    card.island.setSystemView(card.cardActive === true && card.page === "system",
-                              systemPage ? systemPage.section : "controls")
+    if (!card.island || typeof card.island.refreshOpened !== "function") return
+    card.island.refreshOpened()
   }
   Component.onCompleted: card.syncSystemView()
   Connections {
@@ -244,7 +250,7 @@ Item {
     Row {
       id: tabRow
       x: card.headerX
-      y: card.band + 8
+      y: card.headerBand + 8
       height: card.tabHeight
       spacing: 4
 
@@ -258,18 +264,18 @@ Item {
           width: Math.max(64, tabLabel.implicitWidth + 24)
           height: card.tabHeight
           radius: height / 2
-          fillColor: tab.lit ? Qt.rgba(1, 1, 1, 0.14) : "transparent"
-          hoverColor: Qt.rgba(1, 1, 1, 0.08)
-          pressColor: Qt.rgba(1, 1, 1, 0.16)
+          theme: card.theme
+          fillColor: tab.lit ? card.t.selected : "transparent"
+          hoverColor: card.t.hover
+          pressColor: card.t.pressed
           onClicked: card.open(tab.modelData)
 
           Face {
             id: tabLabel
             anchors.centerIn: parent
             text: Pages.label(tab.modelData)
-            color: "white"
-            opacity: tab.lit ? 1 : (tab.hovered ? 0.9 : 0.56)
-            font.pixelSize: 13
+            color: tab.lit ? card.t.text : card.t.muted
+            font.pixelSize: Math.round(13 * t.fontScale)
             font.weight: tab.lit ? Font.DemiBold : Font.Medium
           }
         }
@@ -282,21 +288,22 @@ Item {
       visible: card.page === "calendar" && card.remindersEnabled()
       anchors.right: settingsTab.left
       anchors.rightMargin: 4
-      y: card.band + 8
+      y: card.headerBand + 8
       width: Math.max(92, remindersTabLabel.implicitWidth + 24)
       height: card.tabHeight
       radius: height / 2
-      fillColor: Qt.rgba(1, 1, 1, 0.08)
-      hoverColor: Qt.rgba(1, 1, 1, 0.14)
-      pressColor: Qt.rgba(1, 1, 1, 0.20)
+      theme: card.theme
+      fillColor: card.t.hover
+      hoverColor: card.t.selected
+      pressColor: card.t.pressed
       onClicked: card.open("reminders")
 
       Face {
         id: remindersTabLabel
         anchors.centerIn: parent
         text: remindersPage.count > 0 ? "Reminders · " + remindersPage.count : "Reminders"
-        color: "white"
-        font.pixelSize: 11
+        color: card.t.text
+        font.pixelSize: Math.round(11 * t.fontScale)
         font.weight: Font.Medium
       }
     }
@@ -306,24 +313,25 @@ Item {
       readonly property bool lit: card.page === "settings"
       anchors.right: parent.right
       anchors.rightMargin: card.headerX
-      y: card.band + 8
+      y: card.headerBand + 8
       width: 32; height: card.tabHeight; radius: height / 2
-      fillColor: settingsTab.lit ? Qt.rgba(1, 1, 1, 0.14) : "transparent"
-      hoverColor: Qt.rgba(1, 1, 1, 0.08)
-      pressColor: Qt.rgba(1, 1, 1, 0.16)
+      theme: card.theme
+      fillColor: settingsTab.lit ? card.t.selected : "transparent"
+      hoverColor: card.t.hover
+      pressColor: card.t.pressed
       onClicked: card.open("settings")
 
       NotchIcon {
         anchors.centerIn: parent
         width: 16; height: 16; name: "settings"
-        color: "white"
-        opacity: settingsTab.lit ? 1 : (settingsTab.hovered ? 0.88 : 0.56)
+        color: settingsTab.lit ? card.t.text : card.t.muted
       }
     }
   }
 
   // ---- full-bleed surfaces: each view handles the notch band itself ----
   HomeView {
+    theme: card.theme
     id: homeView
     visible: card.currentKey === "home:music" && opacity > 0.01
     opacity: card.currentKey === "home:music" ? 1 : 0
@@ -347,6 +355,8 @@ Item {
   }
 
   TimerSetupView {
+
+    theme: card.theme
     id: timerSetup
     visible: card.currentKey === "timerSetup:timer" && opacity > 0.01
     opacity: card.currentKey === "timerSetup:timer" ? 1 : 0
@@ -363,6 +373,8 @@ Item {
   }
 
   TimerView {
+
+    theme: card.theme
     id: timerView
     visible: card.currentKey === "timer:timer" && opacity > 0.01
     opacity: card.currentKey === "timer:timer" ? 1 : 0
@@ -378,6 +390,8 @@ Item {
   }
 
   ScreenRecordingView {
+
+    theme: card.theme
     id: recordingView
     visible: card.currentKey === "screenrecording:recording" && opacity > 0.01
     opacity: card.currentKey === "screenrecording:recording" ? 1 : 0
@@ -404,6 +418,8 @@ Item {
     clip: true
 
     MessagesPage {
+
+      theme: card.theme
       id: messagesPage
       anchors.fill: parent
       opacity: card.currentKey === "utility:messages" ? 1 : 0
@@ -418,6 +434,7 @@ Item {
       maxRows: card.maxRows
     }
     ShelfPage {
+      theme: card.theme
       id: shelfPage
       anchors.fill: parent
       opacity: card.currentKey === "utility:shelf" ? 1 : 0
@@ -432,6 +449,7 @@ Item {
       maxRows: card.maxRows
     }
     SettingsPage {
+      theme: card.theme
       id: settingsPage
       anchors.fill: parent
       opacity: card.currentKey === "utility:settings" ? 1 : 0
@@ -447,6 +465,7 @@ Item {
       onSystemRequested: card.open("system")
     }
     CalendarPage {
+      theme: card.theme
       id: calendarPage
       anchors.fill: parent
       opacity: card.currentKey === "utility:calendar" ? 1 : 0
@@ -462,6 +481,7 @@ Item {
       onBackRequested: card.open("music")
     }
     RemindersPage {
+      theme: card.theme
       id: remindersPage
       anchors.fill: parent
       opacity: card.currentKey === "utility:reminders" ? 1 : 0
@@ -482,6 +502,7 @@ Item {
       onCountChanged: if (card.island && typeof card.island.setReminderCount === "function") card.island.setReminderCount(remindersPage.count)
     }
     SystemPage {
+      theme: card.theme
       id: systemPage
       anchors.fill: parent
       opacity: card.currentKey === "utility:system" ? 1 : 0

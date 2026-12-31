@@ -8,9 +8,11 @@ import "Layout.js" as Layout
 // invented lyrics or favourites.
 Item {
   id: view
+  property var theme: null
+  readonly property var t: theme ? theme.popups : defaultTheme.popups
   property var island: null
   property var activity: null
-  property color tint: "#ff9f0a"
+  property color tint: view.t.accent
   property real notchHeight: 32
   property int cameraWidth: 186
   property real cornerTop: 24
@@ -26,6 +28,9 @@ Item {
   readonly property var columns: Layout.homeColumns(view.width)
   readonly property real calW: Layout.home.calW
   readonly property real calX: view.columns.calendarX
+  readonly property real calY: view.columns.stacked
+    ? view.bodyY + Layout.home.bodyH + view.columns.calendarGap : view.bodyY
+  readonly property bool stacked: view.columns.stacked === true
   readonly property real musicW: Math.max(0, view.columns.mainW)
   readonly property real actionSize: Layout.home.actionSize
   readonly property real actionH: Layout.home.actionH
@@ -48,8 +53,8 @@ Item {
   readonly property int batteryPercent: view.batteryOk
     ? Math.round(Math.max(0, Math.min(100, Number(view.island.batteryPercent) || 0))) : 0
   readonly property string batteryState: view.island ? String(view.island.batteryStatus || "") : ""
-  readonly property color batteryFill: view.batteryState === "Charging" ? "#30d158"
-    : (view.batteryPercent <= 20 ? "#ff453a" : Qt.rgba(1, 1, 1, 0.86))
+  readonly property color batteryFill: view.batteryState === "Charging" ? view.t.positive
+    : (view.batteryPercent <= 20 ? view.t.urgent : view.t.text)
 
   readonly property string titleText: view.hasMedia
     ? String(view.activity.card || view.activity.text || view.activity.identity || "Unknown title") : ""
@@ -95,6 +100,8 @@ Item {
     else view.island.startRecording()
   }
 
+  Theme { id: defaultTheme }
+
   // ---- Boring-style header, below the physical notch band ----
   Item {
     id: header
@@ -109,33 +116,40 @@ Item {
       spacing: view.actionGap
 
       DnButton {
+        theme: view.theme
+        visible: !view.stacked
         width: view.actionSize; height: view.actionH; radius: 8
-        fillColor: Qt.rgba(1, 1, 1, 0.14)
-        hoverColor: Qt.rgba(1, 1, 1, 0.19)
-        pressColor: Qt.rgba(1, 1, 1, 0.24)
+        fillColor: view.t.selected
+        hoverColor: view.t.hover
+        pressColor: view.t.pressed
         onClicked: view.openPage("music")
         NotchIcon {
+          theme: view.theme
           anchors.centerIn: parent
-          width: 17; height: 17; name: "home"; color: "white"
+          width: 17; height: 17; name: "home"; color: view.t.text
         }
       }
       DnButton {
+        theme: view.theme
         visible: view.shelfOk
         width: view.actionSize; height: view.actionH; radius: 8
         onClicked: view.openPage("shelf")
         NotchIcon {
+          theme: view.theme
           anchors.centerIn: parent
-          width: 18; height: 18; name: "shelf"; color: "white"
+          width: 18; height: 18; name: "shelf"; color: view.t.text
           opacity: parent.hovered ? 0.95 : 0.68
         }
       }
       DnButton {
+        theme: view.theme
         visible: view.messagesOk
         width: view.actionSize; height: view.actionH; radius: 8
         onClicked: view.openPage("messages")
         NotchIcon {
+          theme: view.theme
           anchors.centerIn: parent
-          width: 18; height: 18; name: "messages"; color: "white"
+          width: 18; height: 18; name: "messages"; color: view.t.text
           opacity: parent.hovered ? 0.95 : 0.68
         }
         Rectangle {
@@ -146,13 +160,13 @@ Item {
           anchors.rightMargin: -5
           width: Math.max(14, unreadText.implicitWidth + 7)
           height: 14; radius: 7
-          color: "#ff453a"
+          color: view.t.urgent
           Face {
             id: unreadText
             anchors.centerIn: parent
             text: view.unread > 9 ? "9+" : String(view.unread)
-            color: "white"
-            font.pixelSize: 9
+            color: view.t.text
+            font.pixelSize: Math.round(9 * t.fontScale)
             font.weight: Font.DemiBold
           }
         }
@@ -165,41 +179,47 @@ Item {
       spacing: view.actionGap
 
       DnButton {
+        theme: view.theme
         id: homeReminders
         objectName: "homeRemindersEntry"
         visible: view.remindersOk
-        width: Math.max(view.actionSize, homeRemindersLabel.implicitWidth + 22)
+        width: view.stacked ? view.actionSize : Math.max(view.actionSize, homeRemindersLabel.implicitWidth + 22)
         height: view.actionH; radius: 8
         onClicked: view.openPage("reminders")
         Row {
           anchors.centerIn: parent
           spacing: 5
           NotchIcon {
-            width: 14; height: 14; name: "timer"; color: "white"
+            theme: view.theme
+            width: 14; height: 14; name: "timer"; color: view.t.text
             opacity: homeReminders.hovered ? 0.95 : 0.72
             anchors.verticalCenter: parent.verticalCenter
           }
           Face {
             id: homeRemindersLabel
             anchors.verticalCenter: parent.verticalCenter
-            text: view.reminderCount > 0 ? "Reminders · " + view.reminderCount : "Reminders"
-            color: "white"
+            text: view.stacked ? "" : (view.reminderCount > 0 ? "Reminders · " + view.reminderCount : "Reminders")
+            visible: !view.stacked
+            color: view.t.text
             opacity: homeReminders.hovered ? 1 : 0.86
-            font.pixelSize: 11
+            font.pixelSize: Math.round(11 * t.fontScale)
             font.weight: Font.Medium
           }
         }
       }
       DnButton {
+        theme: view.theme
         width: view.actionSize; height: view.actionH; radius: 8
         onClicked: view.openPage("timer")
         NotchIcon {
+          theme: view.theme
           anchors.centerIn: parent
-          width: 18; height: 18; name: "timer"; color: "white"
+          width: 18; height: 18; name: "timer"; color: view.t.text
           opacity: parent.hovered ? 0.95 : 0.68
         }
       }
       DnButton {
+        theme: view.theme
         width: view.actionSize; height: view.actionH; radius: 8
         enabled: view.canRecord || view.rec
         onClicked: {
@@ -207,23 +227,26 @@ Item {
           else if (view.island) view.island.startRecording()
         }
         NotchIcon {
+          theme: view.theme
           visible: !view.rec
           anchors.centerIn: parent
-          width: 17; height: 17; name: "record"; color: "#ff453a"
+          width: 17; height: 17; name: "record"; color: view.t.urgent
         }
         Rectangle {
           visible: view.rec
           anchors.centerIn: parent
           width: 11; height: 11; radius: 2.5
-          color: "#ff453a"
+          color: view.t.urgent
         }
       }
       DnButton {
+        theme: view.theme
         width: view.actionSize; height: view.actionH; radius: 8
         onClicked: view.openPage("settings")
         NotchIcon {
+          theme: view.theme
           anchors.centerIn: parent
-          width: 17; height: 17; name: "settings"; color: "white"
+          width: 17; height: 17; name: "settings"; color: view.t.text
           opacity: parent.hovered ? 0.95 : 0.68
         }
       }
@@ -248,8 +271,8 @@ Item {
           anchors.left: parent.left
           anchors.verticalCenter: parent.verticalCenter
           text: view.batteryPercent + "%"
-          color: Qt.rgba(1, 1, 1, 0.82)
-          font.pixelSize: 12
+          color: view.t.text
+          font.pixelSize: Math.round(12 * t.fontScale)
           font.weight: Font.Medium
           font.features: ({ "tnum": 1 })
         }
@@ -261,7 +284,7 @@ Item {
           width: 24; height: 12; radius: 3.5
           color: "transparent"
           border.width: 1.2
-          border.color: view.batteryState === "Charging" ? "#30d158" : Qt.rgba(1, 1, 1, 0.55)
+          border.color: view.batteryState === "Charging" ? view.t.positive : view.t.border
           Rectangle {
             x: 2
             anchors.verticalCenter: parent.verticalCenter
@@ -285,10 +308,11 @@ Item {
   // ---- left column: real player, or real quick actions when idle ----
   Item {
     id: musicPanel
+    objectName: "homeMusicPanel"
     x: view.pad
     y: view.bodyY
     width: view.musicW
-    height: Math.max(0, view.bodyBottom - view.bodyY)
+    height: Layout.home.bodyH
     visible: !view.pickerOpen
 
     Item {
@@ -297,12 +321,13 @@ Item {
       visible: view.hasMedia
 
       ArtImage {
+        theme: view.theme
         id: art
         x: 0; y: Layout.home.artY
         width: Layout.home.art; height: Layout.home.art
         radius: 18
         source: view.hasMedia ? String(view.activity.art || "") : ""
-        ink: Qt.rgba(1, 1, 1, 0.92)
+        ink: view.t.text
         glyphSize: 28
         scale: view.playing ? 1 : 0.96
         opacity: view.playing ? 1 : 0.86
@@ -321,8 +346,8 @@ Item {
           x: 0; y: Layout.home.playerTitleY
           width: parent.width; height: Layout.home.playerTitleH
           text: view.titleText
-          color: "white"
-          font.pixelSize: 17
+          color: view.t.text
+          font.pixelSize: Math.round(17 * t.fontScale)
           font.weight: Font.DemiBold
           horizontalAlignment: Text.AlignHCenter
           elide: Text.ElideRight
@@ -334,7 +359,7 @@ Item {
           text: view.artistText
           visible: text !== ""
           color: view.tint
-          font.pixelSize: 13
+          font.pixelSize: Math.round(13 * t.fontScale)
           font.weight: Font.Medium
           horizontalAlignment: Text.AlignHCenter
           elide: Text.ElideRight
@@ -345,9 +370,9 @@ Item {
           width: parent.width; height: Layout.home.playerIdentityH
           text: view.identityText
           visible: text !== "" && !view.lyricsShown
-          color: "white"
+          color: view.t.text
           opacity: 0.46
-          font.pixelSize: 11
+          font.pixelSize: Math.round(11 * t.fontScale)
           font.weight: Font.Normal
           horizontalAlignment: Text.AlignHCenter
           elide: Text.ElideRight
@@ -355,14 +380,17 @@ Item {
         }
 
         MediaControls {
+
+
+          theme: view.theme
           id: homeMediaControls
           objectName: "homeMediaControls"
           x: 20
           y: view.lyricsShown ? 38 : Layout.home.playerProgressY
           width: Math.max(0, parent.width - 48)
           activity: view.activity
-          textColor: "white"
-          mutedColor: Qt.rgba(1, 1, 1, 0.58)
+          textColor: view.t.text
+          mutedColor: view.t.muted
           accentColor: view.tint
           fontFamily: view.uiFont
           onShuffleRequested: view.act("media", "shuffle", 0)
@@ -375,6 +403,9 @@ Item {
         }
 
         MediaLyricsView {
+
+
+          theme: view.theme
           id: homeLyrics
           objectName: "homeLyrics"
           x: homeMediaControls.x
@@ -383,23 +414,25 @@ Item {
           height: view.lyricsShown ? 44 : 0
           lyricsEnabled: view.lyricsOn
           view: view.lyricsModel
-          textColor: "white"
-          mutedColor: Qt.rgba(1, 1, 1, 0.58)
+          textColor: view.t.text
+          mutedColor: view.t.muted
           accentColor: view.tint
           fontFamily: view.uiFont
         }
 
         DnButton {
+        theme: view.theme
           anchors.right: parent.right
           y: view.lyricsShown ? 38 : Layout.home.playerControlsY
           width: 32; height: 32; radius: 16
           enabled: view.hasMedia
-          hoverColor: Qt.rgba(1, 1, 1, 0.10)
-          pressColor: Qt.rgba(1, 1, 1, 0.16)
+          hoverColor: view.t.hover
+          pressColor: view.t.pressed
           onClicked: view.pickerOpen = true
           NotchIcon {
+            theme: view.theme
             anchors.centerIn: parent
-            width: 20; height: 20; name: "headphones"; color: "white"
+            width: 20; height: 20; name: "headphones"; color: view.t.text
             opacity: parent.enabled ? (parent.hovered ? 1 : 0.72) : 0.35
           }
         }
@@ -414,15 +447,15 @@ Item {
       Face {
         x: 0; y: Layout.home.playerTitleY
         text: "Nothing playing"
-        color: "white"
-        font.pixelSize: 15
+        color: view.t.text
+        font.pixelSize: Math.round(15 * t.fontScale)
         font.weight: Font.DemiBold
       }
       Face {
         x: 0; y: Layout.home.playerArtistY
         text: "Quick actions"
-        color: Qt.rgba(1, 1, 1, 0.48)
-        font.pixelSize: 11
+        color: view.t.muted
+        font.pixelSize: Math.round(11 * t.fontScale)
         font.weight: Font.Normal
       }
 
@@ -437,76 +470,81 @@ Item {
         readonly property real tileW: (musicPanel.width - Layout.home.tileGap) / 2
 
         DnButton {
+        theme: view.theme
           width: quickGrid.tileW
           height: Layout.home.tileH; radius: 12
-          fillColor: Qt.rgba(1, 1, 1, 0.07)
-          hoverColor: Qt.rgba(1, 1, 1, 0.14)
-          pressColor: Qt.rgba(1, 1, 1, 0.20)
+          fillColor: view.t.hover
+          hoverColor: view.t.selected
+          pressColor: view.t.pressed
           onClicked: view.openPage("timer")
           Row {
             anchors.centerIn: parent
             spacing: 8
-            NotchIcon { width: 18; height: 18; name: "timer"; color: "#ff9f0a"; anchors.verticalCenter: parent.verticalCenter }
-            Face { text: "Timer"; color: "white"; font.pixelSize: 12; font.weight: Font.Medium; anchors.verticalCenter: parent.verticalCenter }
+            NotchIcon { width: 18; height: 18; name: "timer"; color: view.t.warning; anchors.verticalCenter: parent.verticalCenter; theme: view.theme }
+            Face { text: "Timer"; color: view.t.text; font.pixelSize: Math.round(12 * t.fontScale); font.weight: Font.Medium; anchors.verticalCenter: parent.verticalCenter }
           }
         }
         DnButton {
+        theme: view.theme
           width: quickGrid.tileW
           height: Layout.home.tileH; radius: 12
           enabled: view.rec || view.canRecord
-          fillColor: Qt.rgba(1, 1, 1, 0.07)
-          hoverColor: Qt.rgba(1, 1, 1, 0.14)
-          pressColor: Qt.rgba(1, 1, 1, 0.20)
+          fillColor: view.t.hover
+          hoverColor: view.t.selected
+          pressColor: view.t.pressed
           onClicked: view.toggleRecord()
           Row {
             anchors.centerIn: parent
             spacing: 8
             NotchIcon {
+              theme: view.theme
               visible: !view.rec
-              width: 16; height: 16; name: "record"; color: "#ff453a"; anchors.verticalCenter: parent.verticalCenter
+              width: 16; height: 16; name: "record"; color: view.t.urgent; anchors.verticalCenter: parent.verticalCenter
             }
             Rectangle {
               visible: view.rec
-              width: 11; height: 11; radius: 2.5; color: "#ff453a"; anchors.verticalCenter: parent.verticalCenter
+              width: 11; height: 11; radius: 2.5; color: view.t.urgent; anchors.verticalCenter: parent.verticalCenter
             }
             Face {
               text: view.rec ? "Stop REC" : "Record"
-              color: view.rec ? "#ff453a" : "white"
-              font.pixelSize: 12; font.weight: Font.Medium; anchors.verticalCenter: parent.verticalCenter
+              color: view.rec ? view.t.urgent : view.t.text
+              font.pixelSize: Math.round(12 * t.fontScale); font.weight: Font.Medium; anchors.verticalCenter: parent.verticalCenter
             }
           }
         }
         DnButton {
+        theme: view.theme
           width: quickGrid.tileW
           height: Layout.home.tileH; radius: 12
           enabled: view.messagesOk
-          fillColor: Qt.rgba(1, 1, 1, 0.07)
-          hoverColor: Qt.rgba(1, 1, 1, 0.14)
-          pressColor: Qt.rgba(1, 1, 1, 0.20)
+          fillColor: view.t.hover
+          hoverColor: view.t.selected
+          pressColor: view.t.pressed
           onClicked: view.openPage("messages")
           Row {
             anchors.centerIn: parent
             spacing: 8
-            NotchIcon { width: 18; height: 18; name: "messages"; color: "white"; anchors.verticalCenter: parent.verticalCenter }
+            NotchIcon { width: 18; height: 18; name: "messages"; color: view.t.text; anchors.verticalCenter: parent.verticalCenter; theme: view.theme }
             Face {
               text: view.unread > 0 ? "Messages · " + view.unread : "Messages"
-              color: "white"; font.pixelSize: 12; font.weight: Font.Medium; anchors.verticalCenter: parent.verticalCenter
+              color: view.t.text; font.pixelSize: Math.round(12 * t.fontScale); font.weight: Font.Medium; anchors.verticalCenter: parent.verticalCenter
             }
           }
         }
         DnButton {
+        theme: view.theme
           width: quickGrid.tileW
           height: Layout.home.tileH; radius: 12
           enabled: view.shelfOk
-          fillColor: Qt.rgba(1, 1, 1, 0.07)
-          hoverColor: Qt.rgba(1, 1, 1, 0.14)
-          pressColor: Qt.rgba(1, 1, 1, 0.20)
+          fillColor: view.t.hover
+          hoverColor: view.t.selected
+          pressColor: view.t.pressed
           onClicked: view.openPage("shelf")
           Row {
             anchors.centerIn: parent
             spacing: 8
-            NotchIcon { width: 18; height: 18; name: "shelf"; color: "white"; anchors.verticalCenter: parent.verticalCenter }
-            Face { text: "Shelf"; color: "white"; font.pixelSize: 12; font.weight: Font.Medium; anchors.verticalCenter: parent.verticalCenter }
+            NotchIcon { width: 18; height: 18; name: "shelf"; color: view.t.text; anchors.verticalCenter: parent.verticalCenter; theme: view.theme }
+            Face { text: "Shelf"; color: view.t.text; font.pixelSize: Math.round(12 * t.fontScale); font.weight: Font.Medium; anchors.verticalCenter: parent.verticalCenter }
           }
         }
       }
@@ -518,10 +556,11 @@ Item {
     id: homeCalendarPanel
     objectName: "homeCalendarPanel"
     x: view.calX
-    y: view.bodyY
+    y: view.calY
     width: view.calW
-    height: Math.max(0, view.bodyBottom - view.bodyY)
+    height: Layout.home.bodyH
     visible: !view.pickerOpen
+    theme: view.theme
     source: view.island && view.island.calendarSource ? view.island.calendarSource : null
     island: view.island
     events: view.island && view.island.calendarEvents ? view.island.calendarEvents : []
@@ -543,7 +582,7 @@ Item {
     id: picker
     anchors.fill: parent
     visible: view.pickerOpen
-    color: "black"
+    color: view.t.surface
     topLeftRadius: view.cornerTop
     topRightRadius: view.cornerTop
     bottomLeftRadius: view.cornerBottom
@@ -553,18 +592,20 @@ Item {
     Face {
       x: view.pad; y: view.headerY
       text: "Output"
-      color: "white"
-      font.pixelSize: 17
+      color: view.t.text
+      font.pixelSize: Math.round(17 * t.fontScale)
       font.weight: Font.DemiBold
     }
     DnButton {
+        theme: view.theme
       x: view.width - view.pad - view.actionSize
       y: view.headerY
       width: view.actionSize; height: view.actionH; radius: 8
       onClicked: view.pickerOpen = false
       NotchIcon {
+        theme: view.theme
         anchors.centerIn: parent
-        width: 16; height: 16; name: "close"; color: Qt.rgba(1, 1, 1, 0.78)
+        width: 16; height: 16; name: "close"; color: view.t.muted
       }
     }
 
@@ -585,29 +626,31 @@ Item {
           model: view.island ? view.island.audioSinks : []
           DnButton {
             id: sinkRow
+            theme: view.theme
             required property var modelData
             width: sinkCol.width
             height: Layout.home.pickerRowH; radius: 8
-            fillColor: modelData.current ? Qt.rgba(1, 1, 1, 0.07) : "transparent"
-            hoverColor: Qt.rgba(1, 1, 1, 0.11)
-            pressColor: Qt.rgba(1, 1, 1, 0.16)
+            fillColor: modelData.current ? view.t.hover : "transparent"
+            hoverColor: view.t.selected
+            pressColor: view.t.pressed
             onClicked: view.chooseSink(modelData.name)
             Face {
               anchors.left: parent.left; anchors.leftMargin: 12
               anchors.right: checkMark.left; anchors.rightMargin: 8
               anchors.verticalCenter: parent.verticalCenter
               text: sinkRow.modelData.label
-              color: sinkRow.modelData.current ? "white" : Qt.rgba(1, 1, 1, 0.78)
-              font.pixelSize: 13
+              color: sinkRow.modelData.current ? view.t.text : view.t.muted
+              font.pixelSize: Math.round(13 * t.fontScale)
               font.weight: sinkRow.modelData.current ? Font.DemiBold : Font.Normal
               elide: Text.ElideRight
             }
             NotchIcon {
+              theme: view.theme
               id: checkMark
               visible: sinkRow.modelData.current
               anchors.right: parent.right; anchors.rightMargin: 12
               anchors.verticalCenter: parent.verticalCenter
-              width: 15; height: 15; name: "check"; color: Qt.rgba(1, 1, 1, 0.86); weight: 2.1
+              width: 15; height: 15; name: "check"; color: view.t.text; weight: 2.1
             }
           }
         }
@@ -616,8 +659,8 @@ Item {
           width: parent.width; height: Layout.home.pickerRowH
           verticalAlignment: Text.AlignVCenter
           text: "No audio outputs found"
-          color: Qt.rgba(1, 1, 1, 0.55)
-          font.pixelSize: 13
+          color: view.t.border
+          font.pixelSize: Math.round(13 * t.fontScale)
         }
       }
     }

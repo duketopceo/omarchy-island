@@ -6,6 +6,8 @@ import "Timer.js" as TimerLogic
 // scrolling, selected value in orange, and real Start / Resume / Stop actions.
 Item {
   id: view
+  property var theme: null
+  readonly property var t: theme ? theme.popups : defaultTheme.popups
   property var island: null
   property real cameraWidth: 186
   property real notchHeight: 32
@@ -19,6 +21,7 @@ Item {
   readonly property int seconds: TimerLogic.indexToSeconds(view.selectedIndex)
   readonly property string phase: view.island ? String(view.island.timerState.phase || "idle") : "idle"
   readonly property bool active: phase === "running" || phase === "paused"
+  Theme { id: defaultTheme }
 
   function clampIndex(i) { return Math.max(1, Math.min(TimerLogic.MAX_INDEX, Math.round(i))) }
   function nudge(delta) { view.selectedIndex = view.clampIndex(view.selectedIndex + delta) }
@@ -63,8 +66,9 @@ Item {
           anchors.horizontalCenter: parent.horizontalCenter
           y: 0
           text: parent.label
-          color: parent.k === view.selectedIndex ? "#ff9f0a" : Qt.rgba(1.0, 0.624, 0.039, 0.82)
-          font.pixelSize: 14
+          color: view.t.warning
+          opacity: parent.k === view.selectedIndex ? 1 : 0.82
+          font.pixelSize: Math.round(14 * t.fontScale)
           font.weight: Font.DemiBold
           font.features: ({ "tnum": 1 })
         }
@@ -74,12 +78,22 @@ Item {
           width: parent.k === view.selectedIndex ? 3 : 2.5
           height: parent.k === view.selectedIndex ? 33 : 31
           radius: width / 2
-          color: "#ff9f0a"
+          color: view.t.warning
         }
       }
     }
 
+    Rectangle {
+      anchors.fill: ruler
+      anchors.margins: -4
+      radius: 8
+      color: "transparent"
+      border.width: 2
+      border.color: view.t.focus
+      visible: rulerArea.activeFocus
+    }
     MouseArea {
+      id: rulerArea
       anchors.fill: parent
       hoverEnabled: true
       acceptedButtons: Qt.LeftButton
@@ -94,6 +108,10 @@ Item {
         var delta = (view.dragStartX - mouse.x) / view.tickStep
         view.selectedIndex = view.clampIndex(view.dragStartIndex + delta)
       }
+      focus: true
+      activeFocusOnTab: true
+      Keys.onLeftPressed: function(event) { view.nudge(-1); event.accepted = true }
+      Keys.onRightPressed: function(event) { view.nudge(1); event.accepted = true }
       onReleased: view.dragStartIndex = view.selectedIndex
       onWheel: function(wheel) {
         var step = wheel.angleDelta.y > 0 ? 1 : -1
@@ -104,6 +122,9 @@ Item {
   }
 
   Canvas {
+    id: pointer
+    property color tint: view.t.warning
+    onTintChanged: requestPaint()
     x: view.side + (view.rulerW - 11) / 2
     y: view.topInset + 54
     width: 11
@@ -111,7 +132,7 @@ Item {
     onPaint: {
       var ctx = getContext("2d")
       ctx.clearRect(0, 0, width, height)
-      ctx.fillStyle = "#ff9f0a"
+      ctx.fillStyle = String(pointer.tint)
       ctx.beginPath()
       ctx.moveTo(width / 2, 0)
       ctx.lineTo(width, height)
@@ -127,15 +148,11 @@ Item {
     width: view.active ? 100 : (view.phase === "paused" ? 100 : 120)
     height: 40
     radius: 20
-    fillColor: view.phase === "running" ? Qt.rgba(1.0, 0.231, 0.188, 0.24)
-              : (view.phase === "paused" ? Qt.rgba(0.204, 0.78, 0.349, 0.24)
-                                         : Qt.rgba(1.0, 0.624, 0.039, 0.18))
-    hoverColor: view.phase === "running" ? Qt.rgba(1.0, 0.231, 0.188, 0.36)
-              : (view.phase === "paused" ? Qt.rgba(0.204, 0.78, 0.349, 0.36)
-                                         : Qt.rgba(1.0, 0.624, 0.039, 0.30))
-    pressColor: view.phase === "running" ? Qt.rgba(1.0, 0.231, 0.188, 0.46)
-              : (view.phase === "paused" ? Qt.rgba(0.204, 0.78, 0.349, 0.46)
-                                         : Qt.rgba(1.0, 0.624, 0.039, 0.40))
+    theme: view.theme
+    fillColor: view.phase === "running" ? view.t.selected
+              : (view.phase === "paused" ? view.t.hover : view.t.selected)
+    hoverColor: view.t.selected
+    pressColor: view.t.pressed
     onClicked: {
       if (!view.island) return
       if (view.phase === "running") view.island.timerStop()
@@ -145,8 +162,8 @@ Item {
     Face {
       anchors.centerIn: parent
       text: view.phase === "running" ? "Stop" : (view.phase === "paused" ? "Resume" : "Start Timer")
-      color: view.phase === "running" ? "#ff3b30" : (view.phase === "paused" ? "#34c759" : "#ff9f0a")
-      font.pixelSize: 15
+      color: view.phase === "running" ? view.t.urgent : (view.phase === "paused" ? view.t.positive : view.t.warning)
+      font.pixelSize: Math.round(15 * t.fontScale)
       font.weight: Font.DemiBold
     }
   }
@@ -156,8 +173,8 @@ Item {
     anchors.rightMargin: view.side
     y: view.height - 52
     text: TimerLogic.clock(view.seconds)
-    color: "#ff9f0a"
-    font.pixelSize: 36
+    color: view.t.warning
+    font.pixelSize: Math.round(36 * t.fontScale)
     font.weight: Font.Light
     font.features: ({ "tnum": 1 })
   }

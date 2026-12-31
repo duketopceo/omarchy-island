@@ -74,12 +74,28 @@ function compactWidth(cameraWidth, screenWidth, hasCutout) {
   return Math.max(0, Math.min(w, _num(screenWidth) - SCREEN_MARGIN))
 }
 
-function cardSize(screenWidth) {
-  return { width: Math.min(CARD_W, _num(screenWidth) - SCREEN_MARGIN), height: CARD_H }
+function cardSize(screenWidth, screenHeight) {
+  var w = Math.max(0, Math.min(CARD_W, _num(screenWidth) - SCREEN_MARGIN))
+  var h = CARD_H
+  if (screenHeight !== undefined && screenHeight !== null && _num(screenHeight) > 0) {
+    h = Math.max(0, Math.min(CARD_H, _num(screenHeight) - SCREEN_MARGIN))
+  }
+  return { width: w, height: h }
+}
+
+// Effective closed height for the top-bar footprint. A top bar supplies its
+// thickness; without one (or with the bar moved off the top) the notchless
+// default is 32. A matched cutout always keeps its own floor.
+function barHeight(opts) {
+  var o = opts || {}
+  if (o.barAtTop === true && _num(o.barThickness) > 0) return Math.max(0, Math.round(_num(o.barThickness)))
+  return COMPACT_H
 }
 
 // override: the plugin's cameraWidth setting in logical px, 0 = auto.
-function compute(probe, screen, override) {
+// opts: { barThickness, barAtTop } from ShellBar. Omitting opts preserves the
+// legacy notchless 32 px height.
+function compute(probe, screen, override, opts) {
   var p = probe || {}
   var s = screen || {}
   var cutout = matchCutout(p.cutouts, s)
@@ -91,7 +107,8 @@ function compute(probe, screen, override) {
   else if (hasCutout) camera = Math.round(phys / scale)
   else camera = VIRTUAL_CAMERA_W
   var cutoutTop = hasCutout ? Math.round(_num(cutout.top) / scale) : 0
-  var height = Math.max(COMPACT_H, cutoutTop)
+  var barH = barHeight(opts)
+  var height = hasCutout ? Math.max(barH, cutoutTop) : barH
   var width = compactWidth(camera, s.width, hasCutout)
   var ear = Math.max(0, Math.min(EAR_CAP, Math.floor((width - camera) / 2)))
   return {
@@ -101,8 +118,12 @@ function compute(probe, screen, override) {
     cameraWidth: camera,
     compactWidth: width,
     compactHeight: height,
+    // Expanded surfaces keep the original 32 px authored body baseline even
+    // when a thinner top bar lowers the compact pill height.
+    expandedHeight: Math.max(COMPACT_H, height),
+    barHeight: barH,
     earWidth: ear,
-    card: cardSize(s.width)
+    card: cardSize(s.width, s.height)
   }
 }
 
@@ -113,7 +134,7 @@ function anchorLeft(centerX, winWidth, screenWidth) {
   var sw = Math.max(0, Number(screenWidth) || 0)
   var cx = Number(centerX)
   if (!isFinite(cx)) cx = sw / 2
-  return Math.max(0, Math.min(Math.round(cx - w / 2), Math.max(0, Math.round(sw - w))))
+  return Math.max(0, Math.min(Math.floor(cx - w / 2), Math.max(0, Math.floor(sw - w))))
 }
 
 // Left margin for a window centred on the screen itself (the camera's true
@@ -133,6 +154,6 @@ if (typeof module !== "undefined") {
     VIRTUAL_CAMERA_W: VIRTUAL_CAMERA_W,
     isRotated: isRotated, matchCutout: matchCutout, scaleOf: scaleOf,
     cameraPhysical: cameraPhysical, compactWidth: compactWidth,
-    cardSize: cardSize, compute: compute
+    cardSize: cardSize, barHeight: barHeight, compute: compute
   }
 }

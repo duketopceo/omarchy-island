@@ -18,12 +18,14 @@ import QtQuick 6.11
 // lyrics are shown as fixed plain text. All text uses Text.PlainText.
 Item {
   id: lyrics
+  property var theme: null
+  readonly property var t: theme ? theme.popups : defaultTheme.popups
 
   property bool lyricsEnabled: false
   property var view: null
-  property color textColor: "#ffffff"
-  property color mutedColor: Qt.rgba(1, 1, 1, 0.56)
-  property color accentColor: "#ff9f0a"
+  property color textColor: lyrics.t.text
+  property color mutedColor: lyrics.t.muted
+  property color accentColor: lyrics.t.accent
   property string fontFamily: ""
 
   readonly property string lyricsState: {
@@ -74,6 +76,8 @@ Item {
     ? lyrics.lineText(lyrics.lines[0]) : ""
   readonly property string resolvedFont: lyrics.fontFamily
 
+  Theme { id: defaultTheme }
+
   implicitWidth: 304
   implicitHeight: 48
   clip: true
@@ -114,7 +118,7 @@ Item {
       maximumLineCount: 1
       color: lyrics.mutedColor
       font.family: lyrics.resolvedFont
-      font.pixelSize: 11
+      font.pixelSize: Math.round(11 * t.fontScale)
       horizontalAlignment: Text.AlignHCenter
     }
     Text {
@@ -127,7 +131,7 @@ Item {
       maximumLineCount: 1
       color: lyrics.mutedColor
       font.family: lyrics.resolvedFont
-      font.pixelSize: 12
+      font.pixelSize: Math.round(12 * t.fontScale)
       horizontalAlignment: Text.AlignHCenter
     }
     Text {
@@ -140,7 +144,7 @@ Item {
       maximumLineCount: 1
       color: lyrics.accentColor
       font.family: lyrics.resolvedFont
-      font.pixelSize: 14
+      font.pixelSize: Math.round(14 * t.fontScale)
       font.weight: Font.DemiBold
       horizontalAlignment: Text.AlignHCenter
     }
@@ -154,7 +158,7 @@ Item {
       maximumLineCount: 1
       color: lyrics.mutedColor
       font.family: lyrics.resolvedFont
-      font.pixelSize: 11
+      font.pixelSize: Math.round(11 * t.fontScale)
       horizontalAlignment: Text.AlignHCenter
     }
   }
@@ -179,7 +183,7 @@ Item {
       color: lyrics.textColor
       opacity: 0.88
       font.family: lyrics.resolvedFont
-      font.pixelSize: 10
+      font.pixelSize: Math.round(10 * t.fontScale)
       lineHeight: 1.1
       horizontalAlignment: Text.AlignHCenter
     }
@@ -197,7 +201,7 @@ Item {
     wrapMode: Text.WordWrap
     color: lyrics.mutedColor
     font.family: lyrics.resolvedFont
-    font.pixelSize: 11
+    font.pixelSize: Math.round(11 * t.fontScale)
     horizontalAlignment: Text.AlignHCenter
   }
 }

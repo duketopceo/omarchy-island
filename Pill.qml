@@ -2,7 +2,6 @@ import QtQuick 6.11
 import qs.Commons as Commons
 import "Privacy.js" as Privacy
 import "Presentation.js" as Presentation
-import "Palette.js" as Palette
 import "Record.js" as Record
 import "Clock.js" as Clock
 import "Notch.js" as Notch
@@ -15,6 +14,8 @@ import "Notch.js" as Notch
 // beside the camera in a reserved slot.
 Item {
   id: pill
+  property var theme: null
+  readonly property var t: theme ? theme.bar : defaultTheme.bar
 
   property date now: new Date()
   property int bandHeight: 32
@@ -23,14 +24,16 @@ Item {
   property int dotSlot:0
   property int cameraWidth:186
   property bool hasCutout:true
-  property color tint: Commons.Color.accent
-  property var artColors: []
   property var topActivity:null
   property bool micInUse:false
   property bool cameraInUse:false
   // Shared interactive volume/brightness HUD source (Island.hudSource).
   property var hud: null
-  readonly property var eqPalette: Palette.equalizer(pill.artColors)
+  readonly property color timerTrack: pill.t.track
+  readonly property color timerAccent: pill.t.warning
+  readonly property color recordingAccent: pill.t.urgent
+  readonly property var dotBase: pill.t.urgentHsl || ({ s: 0.55, l: 0.5 })
+  Theme { id: defaultTheme }
   readonly property string aid: pill.topActivity ? String(pill.topActivity.id || "") : ""
   readonly property string hudKind: pill.aid === "hud" && pill.topActivity
     ? String(pill.topActivity.kind || "") : ""
@@ -139,8 +142,8 @@ Item {
     x: pill.hasCutout ? Math.max(0, (pill.leftW - width) / 2) : 16
     anchors.verticalCenter: parent.verticalCenter
     text: pill.clockText
-    color: "white"
-    font.pixelSize: 14
+    color: pill.t.text
+    font.pixelSize: Math.round(14 * t.fontScale)
     font.weight: Font.Medium
     font.features: ({ "tnum": 1 })
   }
@@ -151,8 +154,8 @@ Item {
     x: pill.rightContentX(width)
     anchors.verticalCenter: parent.verticalCenter
     text: pill.dateText
-    color: Qt.rgba(1, 1, 1, 0.66)
-    font.pixelSize: 12
+    color: pill.t.muted
+    font.pixelSize: Math.round(12 * t.fontScale)
     font.weight: Font.Medium
   }
 
@@ -165,17 +168,19 @@ Item {
     width: pill.dotSlot > 0 ? pillEq.implicitWidth : mediaArt.width + 4 + pillEq.implicitWidth
     height: 22
     ArtImage {
+      theme: pill.theme
       id: mediaArt
       visible: pill.dotSlot === 0
       anchors.verticalCenter: parent.verticalCenter
       width: 22
       height: 22
       radius: 5
-      ink: Qt.rgba(1, 1, 1, 0.9)
+      ink: pill.t.text
       glyphSize: 13
       source: pill.mediaTop ? String(pill.topActivity.art || "") : ""
     }
     EqBars {
+      theme: pill.theme
       id: pillEq
       x: mediaArt.visible ? mediaArt.width + 4 : 0
       anchors.verticalCenter: parent.verticalCenter
@@ -184,7 +189,7 @@ Item {
       barHeight: 18
       height: 18
       playing: pill.mediaTop && pill.topActivity.playing === true
-      palette: pill.eqPalette
+      tint: pill.t.accent
     }
   }
 
@@ -197,17 +202,18 @@ Item {
     id: hudMessageMeasure
     visible: false
     text: pill.hudMessage
-    font.pixelSize: 13
+    font.pixelSize: Math.round(13 * t.fontScale)
     font.weight: Font.Medium
   }
   Face {
     id: hudErrorMeasure
     visible: false
     text: pill.hudErrorTextValue
-    font.pixelSize: 11
+    font.pixelSize: Math.round(11 * t.fontScale)
     font.weight: Font.Medium
   }
   Icon {
+    theme: pill.theme
     objectName: "hudNativeIcon"
     visible: pill.hudIconShown
     x: pill.hudIconX
@@ -215,7 +221,7 @@ Item {
     size: pill.hudIconSize
     pixelSize: 16
     glyph: pill.hudGlyph
-    color: "white"
+    color: pill.t.text
   }
   Face {
     objectName: "hudNativeText"
@@ -225,8 +231,8 @@ Item {
     width: pill.hudMessageW
     height: 20
     text: pill.hudMessage
-    color: "white"
-    font.pixelSize: 13
+    color: pill.t.text
+    font.pixelSize: Math.round(13 * t.fontScale)
     font.weight: Font.Medium
     elide: Text.ElideRight
     maximumLineCount: 1
@@ -241,8 +247,8 @@ Item {
     width: Math.max(0, pill.hudDropW - 2 * Notch.HUD_DROP_PAD)
     height: 20
     text: pill.hudErrorTextValue
-    color: "#ff8080"
-    font.pixelSize: 11
+    color: pill.t.urgent
+    font.pixelSize: Math.round(11 * t.fontScale)
     font.weight: Font.Medium
     elide: Text.ElideRight
     maximumLineCount: 1
@@ -262,7 +268,7 @@ Item {
       objectName: "hudBarTrack"
       anchors.verticalCenter: parent.verticalCenter
       width: parent.width; height: 6; radius: 3
-      color: Qt.rgba(1, 1, 1, 0.16)
+      color: pill.t.track
       readonly property real level: pill.topActivity ? Math.max(0, Math.min(1, Number(pill.topActivity.level) || 0)) : 0
       property real shownLevel: level
       Behavior on shownLevel {
@@ -273,7 +279,7 @@ Item {
         width: parent.width * parent.shownLevel
         height: parent.height
         radius: parent.radius
-        color: Qt.hsla(0.33 * (1 - parent.level), 0.86, 0.68, 1)
+        color: pill.t.accent
       }
     }
 
@@ -339,16 +345,21 @@ Item {
       ? Math.max(0, Math.min(1, Number(pill.topActivity.timerSeconds) / Number(pill.topActivity.timerTotal))) : 0
     onFractionChanged: requestPaint()
     onVisibleChanged: requestPaint()
+    Connections {
+      target: pill
+      function onTimerTrackChanged() { timerRing.requestPaint() }
+      function onTimerAccentChanged() { timerRing.requestPaint() }
+    }
     onPaint: {
       var ctx = getContext("2d")
       ctx.clearRect(0, 0, width, height)
       var r = width / 2 - 1.6
       ctx.lineWidth = 2.4
       ctx.lineCap = "round"
-      ctx.strokeStyle = "rgba(255,159,10,0.28)"
+      ctx.strokeStyle = String(pill.timerTrack)
       ctx.beginPath(); ctx.arc(width / 2, height / 2, r, 0, Math.PI * 2); ctx.stroke()
       if (timerRing.fraction > 0) {
-        ctx.strokeStyle = "#ff9f0a"
+        ctx.strokeStyle = String(pill.timerAccent)
         ctx.beginPath()
         ctx.arc(width / 2, height / 2, r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * timerRing.fraction)
         ctx.stroke()
@@ -360,8 +371,8 @@ Item {
     x: pill.rightEdge - pill.rightW + Math.max(0, (pill.rightUsable - width) / 2)
     anchors.verticalCenter: parent.verticalCenter
     text: pill.topActivity ? String(pill.topActivity.text || "") : ""
-    color: "white"
-    font.pixelSize: 14
+    color: pill.t.text
+    font.pixelSize: Math.round(14 * t.fontScale)
     font.weight: Font.Medium
     font.features: ({ "tnum": 1 })
   }
@@ -372,7 +383,7 @@ Item {
     x: pill.hasCutout ? Math.round(pill.leftW / 2 - width / 2) : 18
     anchors.verticalCenter: parent.verticalCenter
     width: 14; height: 14; radius: 7
-    color: "#ff3b30"
+    color: pill.recordingAccent
     opacity: pill.blink
   }
   Face {
@@ -380,8 +391,8 @@ Item {
     x: pill.rightEdge - pill.rightW + Math.max(0, (pill.rightUsable - width) / 2)
     anchors.verticalCenter: parent.verticalCenter
     text: pill.topActivity ? Record.clock(pill.topActivity.recordingMs || 0) : "00:00"
-    color: "#ff453a"
-    font.pixelSize: 14
+    color: pill.recordingAccent
+    font.pixelSize: Math.round(14 * t.fontScale)
     font.weight: Font.Medium
     font.features: ({ "tnum": 1 })
   }
@@ -393,16 +404,18 @@ Item {
     title: pill.aid === "battery" ? (pill.topActivity ? String(pill.topActivity.card || "Battery") : "Battery") : "Charging"
     level: pill.topActivity ? Number(pill.topActivity.level) || (parseFloat(pill.topActivity.text) || 0) / 100 : 0
     percentText: pill.topActivity ? String(pill.topActivity.text || "") : ""
+    theme: pill.theme
   }
 
   // ---- Bluetooth / calendar / reminder / shelf fallback ----
   NotchIcon {
+    theme: pill.theme
     visible: pill.aid === "bluetooth"
     x: pill.hasCutout ? Math.max(0, (pill.leftW - width) / 2) : 16
     anchors.verticalCenter: parent.verticalCenter
     width: 18; height: 18
     name: "headphones"
-    color: "white"
+    color: pill.t.text
   }
   Face {
     visible: pill.aid !== "" && pill.aid !== "media" && pill.aid !== "hud" &&
@@ -412,8 +425,8 @@ Item {
     anchors.verticalCenter: parent.verticalCenter
     width: Math.max(0, pill.leftW - (pill.hasCutout ? 14 : 8))
     text: pill.topActivity ? String(pill.topActivity.card || pill.topActivity.text || "") : ""
-    color: "white"
-    font.pixelSize: 13
+    color: pill.t.text
+    font.pixelSize: Math.round(13 * t.fontScale)
     font.weight: Font.Medium
     elide: Text.ElideRight
   }
@@ -427,8 +440,8 @@ Item {
     text: pill.topActivity && pill.aid === "bluetooth"
       ? String(pill.topActivity.card || pill.topActivity.text || "")
       : (pill.topActivity ? String(pill.topActivity.text || "") : "")
-    color: Qt.rgba(1, 1, 1, 0.86)
-    font.pixelSize: 13
+    color: pill.t.text
+    font.pixelSize: Math.round(13 * t.fontScale)
     font.weight: Font.Medium
     horizontalAlignment: Text.AlignRight
     elide: Text.ElideRight
@@ -441,7 +454,7 @@ Item {
     spacing: Presentation.DOT_GAP
     x: pill.hasCutout ? pill.width / 2 + pill.cameraWidth / 2 + Presentation.DOT_PAD : pill.width - 16 - Presentation.DOT_SLOT
     y: Math.round(pill.bandHeight / 2 - height / 2)
-    readonly property var base: ({ h: Commons.Color.urgent.hslHue, s: Commons.Color.urgent.hslSaturation, l: Commons.Color.urgent.hslLightness })
+    readonly property var base: pill.dotBase
     Rectangle {
       visible: pill.cameraInUse
       width: Presentation.DOT_SIZE; height: Presentation.DOT_SIZE; radius: Presentation.DOT_SIZE / 2

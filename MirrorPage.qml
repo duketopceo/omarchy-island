@@ -6,6 +6,8 @@ import QtQuick 6.11
 // or errored. Frames are rendered only and never snapshotted or saved.
 Item {
   id: page
+  property var theme: null
+  readonly property var t: theme ? theme.popups : defaultTheme.popups
 
   property var island: null
   property bool active: false
@@ -33,6 +35,8 @@ Item {
 
   signal closeRequested()
 
+  Theme { id: defaultTheme }
+
   implicitHeight: page.contentHeight
 
   function count() { return 0 }
@@ -51,23 +55,24 @@ Item {
       height: page.headerH
 
       DnButton {
+        theme: page.theme
         id: backButton
         anchors.left: parent.left
         anchors.verticalCenter: parent.verticalCenter
         width: 64
         height: 28
         radius: 14
-        fillColor: Qt.rgba(1, 1, 1, 0.08)
-        hoverColor: Qt.rgba(1, 1, 1, 0.14)
-        pressColor: Qt.rgba(1, 1, 1, 0.20)
+        fillColor: page.t.hover
+        hoverColor: page.t.selected
+        pressColor: page.t.pressed
         onClicked: page.closeRequested()
 
         Face {
           anchors.centerIn: parent
           text: "Back"
-          color: "white"
-          opacity: 0.86
-          font.pixelSize: 12
+          color: page.t.text
+          opacity: 1
+          font.pixelSize: Math.round(12 * t.fontScale)
           font.weight: Font.DemiBold
         }
       }
@@ -77,13 +82,14 @@ Item {
         anchors.leftMargin: 12
         anchors.verticalCenter: parent.verticalCenter
         text: "Camera"
-        color: "white"
-        opacity: 0.94
-        font.pixelSize: 15
+        color: page.t.text
+        opacity: 1
+        font.pixelSize: Math.round(15 * t.fontScale)
         font.weight: Font.DemiBold
       }
 
       DnButton {
+        theme: page.theme
         id: mirrorButton
         anchors.right: parent.right
         anchors.verticalCenter: parent.verticalCenter
@@ -91,17 +97,17 @@ Item {
         height: 28
         radius: 14
         enabled: page.showPreview
-        fillColor: page.mirror ? Qt.rgba(1, 1, 1, 0.18) : Qt.rgba(1, 1, 1, 0.08)
-        hoverColor: page.mirror ? Qt.rgba(1, 1, 1, 0.24) : Qt.rgba(1, 1, 1, 0.14)
-        pressColor: Qt.rgba(1, 1, 1, 0.28)
+        fillColor: page.mirror ? page.t.selected : page.t.hover
+        hoverColor: page.mirror ? page.t.hover : page.t.selected
+        pressColor: page.t.pressed
         onClicked: page.mirror = !page.mirror
 
         Face {
           anchors.centerIn: parent
           text: "Mirror " + (page.mirror ? "On" : "Off")
-          color: "white"
-          opacity: 0.9
-          font.pixelSize: 12
+          color: page.t.text
+          opacity: 1
+          font.pixelSize: Math.round(12 * t.fontScale)
           font.weight: Font.DemiBold
         }
       }
@@ -112,9 +118,9 @@ Item {
       width: parent.width
       height: page.previewH
       radius: 12
-      color: "#000000"
+      color: page.t.surface
       border.width: 1
-      border.color: Qt.rgba(1, 1, 1, 0.10)
+      border.color: page.t.divider
       clip: true
 
       Item {
@@ -135,11 +141,11 @@ Item {
           spacing: 8
 
           Icon {
+            theme: page.theme
             anchors.horizontalCenter: parent.horizontalCenter
             glyph: page.cameraGlyph
             size: 32
-            color: "white"
-            opacity: 0.36
+            color: page.t.muted
           }
 
           Face {
@@ -147,9 +153,8 @@ Item {
             horizontalAlignment: Text.AlignHCenter
             wrapMode: Text.WordWrap
             text: page.title
-            color: "white"
-            opacity: 0.92
-            font.pixelSize: 14
+            color: page.t.text
+            font.pixelSize: Math.round(14 * t.fontScale)
             font.weight: Font.DemiBold
           }
 
@@ -158,9 +163,8 @@ Item {
             horizontalAlignment: Text.AlignHCenter
             wrapMode: Text.WordWrap
             text: page.hint
-            color: "white"
-            opacity: 0.58
-            font.pixelSize: 12
+            color: page.t.muted
+            font.pixelSize: Math.round(12 * t.fontScale)
             font.weight: Font.Medium
             lineHeight: 1.25
           }
@@ -189,9 +193,8 @@ Item {
           if (name !== "") return name
           return detail
         }
-        color: "white"
-        opacity: 0.62
-        font.pixelSize: 11
+        color: page.t.muted
+        font.pixelSize: Math.round(11 * t.fontScale)
         font.weight: Font.Medium
       }
 
@@ -201,9 +204,8 @@ Item {
         anchors.verticalCenter: parent.verticalCenter
         visible: page.showPreview
         text: page.showPreview ? ("Mirror " + (page.mirror ? "On" : "Off")) : ""
-        color: "white"
-        opacity: 0.48
-        font.pixelSize: 11
+        color: page.t.muted
+        font.pixelSize: Math.round(11 * t.fontScale)
         font.weight: Font.Medium
       }
     }

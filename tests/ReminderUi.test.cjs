@@ -9,6 +9,7 @@ const { spawn, spawnSync } = require('node:child_process')
 
 const ROOT = path.join(__dirname, '..')
 const QML_FILES = [
+  'Theme.qml',
   'CalendarSource.qml',
   'CalendarHomePanel.qml',
   'CalendarPage.qml',
@@ -19,7 +20,8 @@ const QML_FILES = [
   'EmptyState.qml',
   'NotchIcon.qml'
 ]
-const JS_FILES = ['Calendar.js', 'Reminders.js', 'Reminder.js', 'Fonts.js']
+const JS_FILES = [
+  'Theme.js','Calendar.js', 'Reminders.js', 'Reminder.js', 'Fonts.js']
 const COMMONS = '/usr/share/omarchy/shell/Commons'
 
 function commandExists(cmd) {

@@ -4,8 +4,11 @@ import QtQuick 6.11
 // control crisp at any size without depending on a nerd font being installed.
 Canvas {
   id: icon
+  property var theme: null
+  readonly property var t: theme ? theme.popups : defaultTheme.popups
   property string name: "play"
-  property color color: Qt.rgba(1, 1, 1, 1)
+  property color color: icon.t.text
+  Theme { id: defaultTheme }
   property real weight: 1.8
   implicitWidth: 24
   implicitHeight: 24

@@ -11,9 +11,12 @@ import "Glyphs.js" as Glyphs
 // the 112 px Home art sharp at 2x scale.
 ClippingRectangle {
   id: art
+  property var theme: null
+  readonly property var t: theme ? theme.popups : defaultTheme.popups
+  Theme { id: defaultTheme }
 
   property string source: ""
-  property color ink: Commons.Color.popups.text
+  property color ink: art.t.text
   property int glyphSize: Commons.Style.font.body
 
   readonly property bool ready: image.status === Image.Ready
@@ -34,6 +37,7 @@ ClippingRectangle {
   }
 
   Icon {
+    theme: art.theme
     visible: !art.ready
     glyph: Glyphs.GLYPHS.music
     color: art.ink

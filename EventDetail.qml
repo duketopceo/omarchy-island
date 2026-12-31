@@ -6,6 +6,8 @@ import "Calendar.js" as Calendar
 // dismiss are requests only; the parent routes them to CalendarSource/alert.
 Item {
   id: page
+  property var theme: null
+  readonly property var t: theme ? theme.popups : defaultTheme.popups
 
   property var event: null
   readonly property var detail: Calendar.eventDetail(page.event)
@@ -18,6 +20,8 @@ Item {
   signal closeRequested()
   signal joinRequested(string url)
   signal dismissRequested(string key)
+
+  Theme { id: defaultTheme }
 
   function _dateLabel() {
     var d = page.detail
@@ -61,13 +65,14 @@ Item {
 
       // Back to the list this event was opened from.
       DnButton {
+        theme: page.theme
         id: backButton
         width: 54
         height: 24
         radius: 8
-        fillColor: Qt.rgba(1, 1, 1, 0.07)
-        hoverColor: Qt.rgba(1, 1, 1, 0.13)
-        pressColor: Qt.rgba(1, 1, 1, 0.18)
+        fillColor: page.t.hover
+        hoverColor: page.t.selected
+        pressColor: page.t.pressed
         onClicked: page.closeRequested()
         Row {
           anchors.centerIn: parent
@@ -75,14 +80,14 @@ Item {
           Face {
             anchors.verticalCenter: parent.verticalCenter
             text: "‹"
-            color: "white"
-            font.pixelSize: 14
+            color: page.t.text
+            font.pixelSize: Math.round(14 * t.fontScale)
           }
           Face {
             anchors.verticalCenter: parent.verticalCenter
             text: "Back"
-            color: "white"
-            font.pixelSize: 11
+            color: page.t.text
+            font.pixelSize: Math.round(11 * t.fontScale)
             font.weight: Font.DemiBold
           }
         }
@@ -91,8 +96,8 @@ Item {
       Face {
         width: body.width
         text: page.detail.title
-        color: "white"
-        font.pixelSize: 17
+        color: page.t.text
+        font.pixelSize: Math.round(17 * t.fontScale)
         font.weight: Font.DemiBold
         textFormat: Text.PlainText
         wrapMode: Text.Wrap
@@ -107,9 +112,8 @@ Item {
           visible: page.dateLabel !== ""
           width: parent.width
           text: page.dateLabel
-          color: "white"
-          opacity: 0.62
-          font.pixelSize: 11
+          color: page.t.muted
+          font.pixelSize: Math.round(11 * t.fontScale)
           textFormat: Text.PlainText
           elide: Text.ElideRight
         }
@@ -117,9 +121,8 @@ Item {
           visible: page.detail.when !== ""
           width: parent.width
           text: page.detail.when
-          color: "white"
-          opacity: 0.88
-          font.pixelSize: 12
+          color: page.t.text
+          font.pixelSize: Math.round(12 * t.fontScale)
           font.weight: Font.Medium
           textFormat: Text.PlainText
           wrapMode: Text.Wrap
@@ -133,39 +136,41 @@ Item {
         spacing: 8
 
         DnButton {
+        theme: page.theme
           visible: page.canJoin
           width: 100
           height: 28
           radius: 14
-          fillColor: "white"
-          hoverColor: "#e6e6e6"
-          pressColor: "#cccccc"
+          fillColor: page.t.accent
+          hoverColor: page.t.accentHover
+          pressColor: page.t.accentPressed
           onClicked: {
             if (page.joinArgv !== null) page.joinRequested(page.detail.url)
           }
           Face {
             anchors.centerIn: parent
             text: "Join meeting"
-            color: "black"
-            font.pixelSize: 11
+            color: page.t.accentText
+            font.pixelSize: Math.round(11 * t.fontScale)
             font.weight: Font.DemiBold
           }
         }
 
         DnButton {
+        theme: page.theme
           visible: page.canDismiss
           width: 102
           height: 28
           radius: 14
-          fillColor: Qt.rgba(1, 1, 1, 0.08)
-          hoverColor: Qt.rgba(1, 1, 1, 0.14)
-          pressColor: Qt.rgba(1, 1, 1, 0.2)
+          fillColor: page.t.hover
+          hoverColor: page.t.selected
+          pressColor: page.t.pressed
           onClicked: page.dismissRequested(page.detail.key)
           Face {
             anchors.centerIn: parent
             text: "Dismiss alert"
-            color: "white"
-            font.pixelSize: 11
+            color: page.t.text
+            font.pixelSize: Math.round(11 * t.fontScale)
             font.weight: Font.DemiBold
           }
         }
@@ -176,9 +181,8 @@ Item {
         spacing: 2
         Face {
           text: "LOCATION"
-          color: "white"
-          opacity: 0.4
-          font.pixelSize: 9
+          color: page.t.muted
+          font.pixelSize: Math.round(9 * t.fontScale)
           font.weight: Font.DemiBold
           font.letterSpacing: 0.6
           textFormat: Text.PlainText
@@ -186,9 +190,8 @@ Item {
         Face {
           width: parent.width
           text: page.detail.location
-          color: "white"
-          opacity: 0.86
-          font.pixelSize: 12
+          color: page.t.text
+          font.pixelSize: Math.round(12 * t.fontScale)
           textFormat: Text.PlainText
           wrapMode: Text.Wrap
         }
@@ -200,9 +203,8 @@ Item {
         spacing: 2
         Face {
           text: "DESCRIPTION"
-          color: "white"
-          opacity: 0.4
-          font.pixelSize: 9
+          color: page.t.muted
+          font.pixelSize: Math.round(9 * t.fontScale)
           font.weight: Font.DemiBold
           font.letterSpacing: 0.6
           textFormat: Text.PlainText
@@ -210,9 +212,8 @@ Item {
         Face {
           width: parent.width
           text: page.detail.description
-          color: "white"
-          opacity: 0.78
-          font.pixelSize: 12
+          color: page.t.muted
+          font.pixelSize: Math.round(12 * t.fontScale)
           lineHeight: 1.15
           textFormat: Text.PlainText
           wrapMode: Text.Wrap
@@ -230,25 +231,25 @@ Item {
     Face {
       anchors.horizontalCenter: parent.horizontalCenter
       text: "No event selected"
-      color: "white"
-      opacity: 0.5
-      font.pixelSize: 12
+      color: page.t.muted
+      font.pixelSize: Math.round(12 * t.fontScale)
       textFormat: Text.PlainText
     }
     DnButton {
+        theme: page.theme
       anchors.horizontalCenter: parent.horizontalCenter
       width: 54
       height: 24
       radius: 8
-      fillColor: Qt.rgba(1, 1, 1, 0.07)
-      hoverColor: Qt.rgba(1, 1, 1, 0.13)
-      pressColor: Qt.rgba(1, 1, 1, 0.18)
+      fillColor: page.t.hover
+      hoverColor: page.t.selected
+      pressColor: page.t.pressed
       onClicked: page.closeRequested()
       Face {
         anchors.centerIn: parent
         text: "Back"
-        color: "white"
-        font.pixelSize: 11
+        color: page.t.text
+        font.pixelSize: Math.round(11 * t.fontScale)
         font.weight: Font.DemiBold
       }
     }

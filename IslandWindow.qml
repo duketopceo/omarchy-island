@@ -12,7 +12,6 @@ import "Screens.js" as Screens
 import "Activity.js" as Activity
 import "Presentation.js" as Presentation
 import "Alert.js" as Alert
-import "Tint.js" as Tint
 import "Pages.js" as Pages
 import "Fonts.js" as Fonts
 import "Tokens.js" as Tokens
@@ -20,6 +19,7 @@ import "Motion.js" as Motion
 import "Shape.js" as Outline
 import "Notch.js" as Notch
 import "Edge.js" as Edge
+import "ShellBar.js" as ShellBar
 
 // One screen's island. The window is fixed at card size plus the Zone slop and
 // never resizes; it is anchored at the true screen center, flush with the top
@@ -31,6 +31,8 @@ import "Edge.js" as Edge
 // ears for live activity, the open card dropping from it on hover or click.
 PanelWindow {
   id: win
+
+  LiveTheme { id: theme }
 
   // The Island root: settings, probe, cameraWidth, fullscreenOn(), saveSettings().
   property var island: null
@@ -51,7 +53,7 @@ PanelWindow {
   exclusionMode: ExclusionMode.Ignore
   WlrLayershell.namespace: "omarchy-island"
   WlrLayershell.layer: win.windowLayer
-  WlrLayershell.keyboardFocus: win.model.focused ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
+  WlrLayershell.keyboardFocus: win.model.focused && win.isOwner && !win.fullscreenNow ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
 
   // ---- state ----
   property var model: Hover.initial()
@@ -65,6 +67,13 @@ PanelWindow {
   // the pointer while the card is open (pages plan KTD3).
   property var chips: Pages.chips(win.island ? win.island.pageAvail : ({}), win.island ? win.island.pageLive : ({}))
   readonly property bool cardShown: Hover.cardShown(win.model)
+  readonly property string screenName: win.screen ? String(win.screen.name || "") : ""
+  // Stable name survives screen teardown for root ownership cleanup.
+  property string stableScreenName: ""
+  readonly property var cardView: card
+  readonly property string systemSection: win.cardView ? String(win.cardView.systemSection || "controls") : "controls"
+  readonly property bool isOwner: win.island && typeof win.island.isOwner === "function"
+    ? win.island.isOwner(win.screenName) : win.model.focused
   readonly property string zone: Hover.zoneFor(win.model)
   // Recent pointer motion on the bar pill, for the hover-intent check on the
   // open timer (Intent.js). Bar-widget coordinates; cleared when the zone
@@ -108,7 +117,9 @@ PanelWindow {
   readonly property int leftMargin: Geom.centeredLeft(win.winSize.width, win.screen ? win.screen.width : win.winSize.width)
   onZoneChanged: win.motion = []
   onCardShownChanged: {
+    if (win.cardShown && win.island && typeof win.island.claimCard === "function") win.island.claimCard(win)
     if (!win.cardShown) {
+      if (win.island && typeof win.island.releaseCard === "function") win.island.releaseCard(win)
       win.page = "music"
       win.focusEvent = null
       win.chips = Pages.chips(win.island ? win.island.pageAvail : ({}), win.island ? win.island.pageLive : ({}), win.page)
@@ -191,7 +202,7 @@ PanelWindow {
   property bool destroying: false
   Component.onDestruction: {
     win.destroying = true
-    if (win.island) win.island.refreshOpened()
+    if (win.island && typeof win.island.unregisterWindow === "function") win.island.unregisterWindow(win)
   }
 
   // ---- live activities (KTD3) ----
@@ -200,10 +211,10 @@ PanelWindow {
   // next time the activities or cardShown change, and a notifying write here
   // would make `layout` depend on its own result (a binding loop).
   property var hold: ({ ids: [] })
-  // The activity explicitly promoted from the secondary bubble. Promotion
-  // wins the top slot while the activity stays live; once it expires or is
-  // no longer eligible the id is cleared so a later event cannot resurrect it.
-  property string promoteId: ""
+  // The activity explicitly promoted from the secondary bubble, stored once
+  // at root. Once it expires or is no longer eligible root clears it.
+  readonly property string promoteId: win.island && typeof win.island.promotedId === "function"
+    ? win.island.promotedId() : ""
   property var layout: ({ top: null, second: null, rows: [], held: [] })
   function layoutHas(lay, id) {
     if (lay.top && lay.top.id === id) return true
@@ -215,24 +226,60 @@ PanelWindow {
   // Computed explicitly rather than as a binding: updating the hold from the
   // result inside a binding would make `layout` depend on itself.
   function recomputeLayout() {
-    var next = Activity.layout(win.island ? win.island.activities : [], win.hold.ids,
+    var acts = win.island && typeof win.island.activitiesFor === "function"
+      ? win.island.activitiesFor(win.screenName)
+      : (win.island ? win.island.activities : [])
+    var next = Activity.layout(acts, win.hold.ids,
                                win.cardShown, win.island ? win.island.activityClock : 0,
                                win.promoteId)
     win.layout = next
     win.hold.ids = win.cardShown ? next.held : []
-    if (win.promoteId !== "" && !win.layoutHas(next, win.promoteId)) win.promoteId = ""
+    if (win.promoteId !== "" && !win.layoutHas(next, win.promoteId) &&
+        win.island && typeof win.island.clearPromotion === "function") win.island.clearPromotion()
   }
   onPromoteIdChanged: win.recomputeLayout()
 
   // ---- geometry ----
   readonly property var monitor: Hyprland.monitorFor(win.screen)
   readonly property var screenInfo: Screens.describe(win.screen, win.monitor ? win.monitor.lastIpcObject : null)
+  readonly property var baseGeom: Geom.compute(win.island ? win.island.probe : null, win.screenInfo,
+                                               win.island ? win.island.cameraWidth : 0)
+  readonly property var barStyle: ({ sizeHorizontal: Commons.Style.bar.sizeHorizontal,
+                                     notchHeight: Commons.Style.bar.notchHeight })
+  readonly property var barOpts: ShellBar.options(win.island ? win.island.shellText : "",
+    win.barStyle, win.baseGeom.cutoutHeight, win.baseGeom.hasCutout)
   readonly property var geom: Geom.compute(win.island ? win.island.probe : null, win.screenInfo,
-                                          win.island ? win.island.cameraWidth : 0)
+                                           win.island ? win.island.cameraWidth : 0, win.barOpts)
+  readonly property var displayBounds: ({ width: win.screen ? win.screen.width : 0,
+                                          height: win.screen ? win.screen.height : 0 })
+  property string geomKey: ""
+  readonly property string geomSignature: JSON.stringify([
+    win.geom.hasCutout, win.geom.cameraWidth, win.geom.cutoutHeight, win.geom.compactHeight,
+    win.geom.barHeight, win.geom.card.width, win.geom.card.height,
+    win.displayBounds.width, win.displayBounds.height, win.leftMargin
+  ])
+  property bool geomPending: false
+  // Commons.Style updates its shell values one property at a time. Coalesce
+  // those intermediate notifications so a font change that keeps the final
+  // bar thickness does not close an open card for one transient value.
+  function syncGeometry() {
+    win.geomPending = false
+    if (win.geomKey === win.geomSignature) return
+    win.geomKey = win.geomSignature
+    if (win.cardShown) win.send("ipcClose")
+    if (win.island && typeof win.island.geometryChanged === "function")
+      win.island.geometryChanged(win.screenName)
+    win.initBody()
+  }
+  onGeomSignatureChanged: {
+    if (win.geomKey === "") { win.geomKey = win.geomSignature; return }
+    if (win.geomSignature === win.geomKey) return
+    if (!win.geomPending) { win.geomPending = true; Qt.callLater(win.syncGeometry) }
+  }
   // The hot-zone frame (Zone.js) is the window itself: card size plus the
   // Zone slop on both sides and below, big enough for the ears and the open
   // spring's overshoot. The body is centred in it and flush with its top.
-  readonly property var zoneWin: Zone.windowSize(win.geom)
+  readonly property var zoneWin: Zone.windowSize(win.geom, win.displayBounds)
   readonly property var winSize: win.zoneWin
   readonly property int zoneDX: 0
   function shifted(r) { return { x: r.x, y: r.y, width: r.width, height: r.height } }
@@ -250,7 +297,10 @@ PanelWindow {
     var blocked = !Presentation.showAlert({ cardShown: win.cardShown, fullscreen: win.fullscreenNow, state: win.model.state })
     var g = Alert.gate(win.island.alertModel, win.alertBlockedId, blocked, Date.now())
     win.alertBlockedId = g.blockedId
-    var a = g.show ? Alert.current(win.island.alertModel, Date.now()) : null
+    if (typeof win.island.syncAlertState === "function") win.island.syncAlertState()
+    var permitted = win.island && typeof win.island.alertFor === "function"
+      ? win.island.alertFor(win.screenName) : true
+    var a = g.show && permitted ? Alert.current(win.island.alertModel, Date.now()) : null
     if (a !== win.alertShown) win.alertShown = a
     if (a) { alertEnd.interval = Math.max(1, a.until - Date.now() + 20); alertEnd.restart() }
   }
@@ -259,6 +309,7 @@ PanelWindow {
     function onAlertModelChanged() { win.refreshAlert() }
     function onActivitiesChanged() { win.recomputeLayout() }
     function onActivityClockChanged() { win.recomputeLayout() }
+    function onDisplayStateChanged() { win.recomputeLayout(); win.refreshAlert() }
   }
   // One-shot, armed to the shown alert's end, so it collapses on time.
   Timer {
@@ -269,7 +320,11 @@ PanelWindow {
   onModelChanged: win.refreshAlert()
 
   readonly property string mode: win.cardShown ? "expanded" : (win.alertShown !== null ? "alert" : "compact")
-  readonly property bool notch: Presentation.surface(win.geom.hasCutout, win.mode) === "notch"
+  readonly property string surfaceRole: Presentation.surface(win.geom.hasCutout, win.mode)
+  readonly property var surfacePalette: win.surfaceRole === "notifications" ? theme.notifications
+    : (win.surfaceRole === "popups" ? theme.popups : theme.bar)
+  readonly property bool notch: win.surfaceRole === "notch"
+  readonly property var bridge: Presentation.bridge(win.geom, win.mode)
   readonly property int dotCount: (win.island && win.island.micInUse ? 1 : 0) + (win.island && win.island.cameraInUse ? 1 : 0)
   // The compact target: a discrete size from the content, never the animating
   // width, so the hot zone only moves when content or state commits (KTD2).
@@ -279,10 +334,12 @@ PanelWindow {
     dots: win.dotCount,
     screenWidth: win.screen ? win.screen.width : 0
   })
-  readonly property var alertSize: Presentation.alertSize(win.geom,
+  readonly property var alertLayout: Presentation.alertLayout(win.geom,
     win.alertHeld ? String(win.alertHeld.kind || "") : "",
     { screenWidth: win.screen ? win.screen.width : 0 })
-  readonly property var zoneRaw: Zone.rect(win.zone, win.geom, win.target, win.zoneCardH, win.zoneCardW)
+  readonly property var alertSize: ({ width: win.alertLayout.width, height: win.alertLayout.height })
+  readonly property var zoneRaw: Zone.rect(win.zone, win.geom, win.target, win.zoneCardH, win.zoneCardW,
+    win.displayBounds)
   // The hot zone is always active: the notch itself when closed (hover and
   // click open it), the card while open. The window is not resized for it.
   readonly property var zoneRect: win.shifted(win.zoneRaw)
@@ -301,12 +358,8 @@ PanelWindow {
   }
   readonly property string mediaArt: win.mediaTop ? String(win.layout.top.art || "")
     : (win.musicOpen ? String(win.mediaAct.art || "") : "")
-  function pickTint(colors, surface, fallback) {
-    var c = Tint.pick(colors, { r: surface.r, g: surface.g, b: surface.b })
-    return c ? Qt.rgba(c.r, c.g, c.b, 1) : fallback
-  }
   // Most saturated art color that reads on the card, else the theme accent.
-  readonly property color mediaTint: win.pickTint(artTint.colors, Commons.Color.popups.background, Commons.Color.accent)
+  readonly property color mediaTint: theme.tint(artTint.colors, theme.popups.accent)
 
   // ---- edge light (KTD10, R20) ----
   // Edge.js maps the top activity and the newest alert id to off, fill or
@@ -365,17 +418,21 @@ PanelWindow {
   // Detached secondary bubble (R1): computed from the layout's second slot
   // and the actual animating body width/height, so it can never overlap the
   // notch body. Hidden while the card is open or under fullscreen.
-  readonly property var bubble: Activity.bubbleRect(win.layout, {
+  readonly property var bubbleRaw: Activity.bubbleRect(win.layout, {
     stageWidth: win.zoneWin.width,
     stageHeight: win.zoneWin.height,
     bodyWidth: Math.max(1, win.bodyW),
     bodyHeight: Math.max(1, win.bodyH),
-    cardShown: win.cardShown,
+    cardShown: win.cardShown || (win.island ? win.island.opened === true : false),
     fullscreen: win.fullscreenNow,
     height: Activity.BUBBLE_H,
     gap: Activity.BUBBLE_GAP,
     margin: Activity.BUBBLE_MARGIN
   })
+  readonly property bool bubbleHere: win.island && typeof win.island.bubbleFor === "function"
+    ? win.island.bubbleFor(win.screenName) : true
+  readonly property var bubble: win.bubbleHere ? win.bubbleRaw
+    : ({ show: false, activity: null, rect: { x: 0, y: 0, width: 0, height: 0 } })
   property var last: null
   // The last alert, kept while its content fades out after the alert ends.
   property var alertHeld: null
@@ -462,8 +519,8 @@ PanelWindow {
     if (on === win.fullscreenNow) return
     win.fullscreenNow = on
     win.send(on ? "fullscreenOn" : "fullscreenOff")
-    // The card is not shown to the user under fullscreen; MediaSource's
-    // cardShown and the root's aggregate opened follow real visibility.
+    if (win.island && typeof win.island.setFullscreen === "function")
+      win.island.setFullscreen(win.screenName, on)
     if (win.island) win.island.refreshOpened()
   }
   Connections {
@@ -471,6 +528,9 @@ PanelWindow {
     function onHyprRevisionChanged() { win.refreshFullscreen() }
   }
   Component.onCompleted: {
+    win.stableScreenName = win.screen ? String(win.screen.name || "") : ""
+    if (win.island && typeof win.island.registerWindow === "function") win.island.registerWindow(win)
+    win.geomKey = win.geomSignature
     win.recomputeLayout()
     win.initBody()
     win.refreshFullscreen()
@@ -546,7 +606,8 @@ PanelWindow {
     if (!a || win.cardShown || win.fullscreenNow) return
     var id = String(a.id || "")
     if (id === "") return
-    win.promoteId = id
+    if (win.island && typeof win.island.promoteBubble === "function")
+      win.island.promoteBubble(win.screenName, id)
     var target = win.activityTarget(a)
     if (target !== "") {
       win.focusEvent = win.focusForPage(target)
@@ -633,14 +694,24 @@ PanelWindow {
       active: card.gesture.active, axis: card.gesture.axis, dx: card.gesture.dx, dy: card.gesture.dy,
       reason: card.gesture.reason, fired: card.gesture.fired, feedback: card.gestureFeedback
     }
-    s.presentation = { mode: win.mode, surface: win.notch ? "notch" : "theme", pillWidth: win.target.width,
+    s.presentation = { mode: win.mode, surface: win.surfaceRole, pillWidth: win.target.width,
                        earWidth: win.target.earWidth, cardSurface: win.cardSurface,
                        cardWidth: win.cardW, cardHeight: win.cardH }
     s.notch = { hasCutout: win.geom.hasCutout, width: win.geom.cameraWidth,
                 height: win.geom.compactHeight, cutoutHeight: win.geom.cutoutHeight,
-                cardWidth: win.cardW, cardHeight: win.cardH,
+                barHeight: win.geom.barHeight, cardWidth: win.cardW, cardHeight: win.cardH,
                 baseWidth: Notch.baseWidth(win.geom), compactKind: win.layout.top ? win.layout.top.id : "",
-                topRadius: body.topR, bottomRadius: body.bottomR }
+                topRadius: body.topR, bottomRadius: body.bottomR,
+                bridgeRect: Presentation.bridgeRect(win.geom, win.mode,
+                  { x: 0, y: 0, width: win.zoneWin.width }) }
+    s.display = { bounds: win.displayBounds, scale: Geom.scaleOf(win.screenInfo),
+                  center: { x: win.screen ? win.screen.x + win.leftMargin + win.zoneWin.width / 2 : 0,
+                            y: win.screen ? win.screen.y : 0 } }
+    s.alertLayout = win.alertLayout
+    s.owner = win.isOwner
+    s.target = win.island && typeof win.island.isTarget === "function" ? win.island.isTarget(win.screenName) : false
+    s.ipcTarget = win.island && typeof win.island.ipcSelected === "function" ? win.island.ipcSelected(win.screenName) : false
+    s.systemSection = win.systemSection
     s.alert = win.alertShown ? { id: win.alertShown.id, key: win.alertShown.key,
                                  kind: win.alertShown.kind, title: win.alertShown.title } : null
     return s
@@ -652,7 +723,7 @@ PanelWindow {
   // card open after the pointer leaves.
   Shortcut {
     sequence: "Escape"
-    enabled: win.model.focused && win.cardShown
+    enabled: win.isOwner && win.model.focused && win.cardShown
     onActivated: win.send("escape")
   }
 
@@ -741,7 +812,7 @@ PanelWindow {
         readonly property real targetTop: win.slot === "card" ? surfaceRadii.top : closedTop
         readonly property real targetBottom: win.slot === "card" ? surfaceRadii.bottom : closedBottom
         readonly property real topR: win.geom.hasCutout ? closedTop + (targetTop - closedTop) * open
-                                                        : Tokens.radius(height)
+                                                        : (win.slot === "card" ? Tokens.radius(height) : 0)
         readonly property real bottomR: win.geom.hasCutout ? closedBottom + (targetBottom - closedBottom) * open
                                                            : Tokens.radius(height)
         // Compact keeps the Boring shoulder shape; an open morph blends it
@@ -750,9 +821,8 @@ PanelWindow {
         readonly property real shoulder: !win.geom.hasCutout ? 0
           : (win.slot === "card" ? (win.spring.preset.name === "open" ? 1 - open : 0) : 1)
 
-        // The outline: Boring Notch's NotchShape on pure black in every state.
-        // On a notched screen the flat top edge sits flush on the camera
-        // cutout and the body is the same black, so it merges into the notch.
+        // The outline uses the surface role token; on a matched cutout the
+        // camera bridge above it is drawn in the notch token.
         Shape {
           id: outline
           objectName: "islandOutline"
@@ -770,14 +840,34 @@ PanelWindow {
           preferredRendererType: Shape.CurveRenderer
 
           ShapePath {
-            fillColor: Qt.rgba(0, 0, 0, 1)
+            fillColor: win.surfacePalette.surface
             strokeWidth: -1
             PathSvg { path: outline.fillPath }
           }
         }
 
+        // Physical camera bridge: only a matched cutout, above the body and
+        // below content, always at the physical cutout height.
+        Shape {
+          id: cameraBridge
+          objectName: "cameraBridge"
+          visible: win.bridge !== null && win.bridge !== undefined
+          x: (body.width - width) / 2
+          y: 0
+          width: win.bridge ? win.bridge.width : 0
+          height: win.bridge ? win.bridge.height : 0
+          preferredRendererType: Shape.CurveRenderer
+
+          ShapePath {
+            fillColor: theme.notch.surface
+            strokeWidth: -1
+            PathSvg { path: win.bridge ? Outline.svg(Outline.bridge(win.bridge.width, win.bridge.height, win.bridge.bottomRadius).fill) : "" }
+          }
+        }
+
         Pill {
           id: pill
+          theme: theme
           x: (body.width - width) / 2
           y: 0
           width: win.target.width
@@ -792,8 +882,6 @@ PanelWindow {
           cameraWidth: win.geom.cameraWidth
           hasCutout: win.geom.hasCutout
           topActivity: win.layout.top
-          artColors: artTint.colors
-          tint: win.mediaTint
           micInUse: win.island ? win.island.micInUse : false
           cameraInUse: win.island ? win.island.cameraInUse : false
           hud: win.island ? win.island.hudSource : null
@@ -803,9 +891,11 @@ PanelWindow {
         }
 
         AlertView {
+          theme: theme
           x: (body.width - width) / 2
+          y: win.alertLayout.contentY
           width: win.alertSize.width
-          height: win.alertSize.height
+          height: win.alertLayout.contentHeight
           opacity: win.slot === "alert" ? 1 : 0
           visible: opacity > 0.01
           alert: win.alertHeld
@@ -822,6 +912,7 @@ PanelWindow {
 
         Card {
           id: card
+          theme: theme
           x: (body.width - width) / 2
           y: 0
           width: win.cardW
@@ -883,7 +974,7 @@ PanelWindow {
             property real sweepFade: 0         // reduce-motion sweep: fade in and out in place
             height: parent.height
             radius: 1
-            color: m === "sweep" ? Commons.Color.urgent : Commons.Color.accent
+            color: m === "sweep" ? win.surfacePalette.urgent : win.surfacePalette.accent
             width: m === "fill" ? edgeLine.run * fillLevel
                  : (m === "sweep" ? Math.min(edgeLine.run, edgeLine.sweepLen) : edgeLine.run)
             x: m === "sweep" && !win.reduceMotion ? sweepX : 0
@@ -921,6 +1012,7 @@ PanelWindow {
       // coordinates, outside the notch body and its own mask region.
       ActivityBubble {
         id: bubbleView
+        theme: theme
         z: 10
         x: win.bubble.rect.x
         y: win.bubble.rect.y

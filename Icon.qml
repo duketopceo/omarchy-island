@@ -10,9 +10,12 @@ import "Icons.js" as Icons
 Item {
   id: icon
 
+  property var theme: null
+  readonly property var t: theme ? theme.popups : defaultTheme.popups
   property string glyph: ""
   property int size: Commons.Style.font.heading
-  property color color: Commons.Color.popups.text
+  property color color: icon.t.text
+  Theme { id: defaultTheme }
   property int pixelSize: icon.size
   property int weight: Font.Normal
 

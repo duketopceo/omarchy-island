@@ -22,18 +22,66 @@ privilege escalation, no automatic drive mount/format/force, no camera
 snapshot/record/retention, and no live-hardware claim from fixture-only tests.
 No macOS-only feature is faked or shown as a dead control.
 
-## Geometry (`Geom.js`, `Notch.js`)
+## Theme (`Theme.js`, `Theme.qml`, `LiveTheme.qml`)
+
+- `Theme.js` parses theme colors, composites alpha over an opaque base, and
+  computes WCAG luminance and contrast. Text targets 4.5:1; icons, focus rings
+  and essential boundaries target 3:1. Failing preferred colors are corrected
+  toward black or white; incomplete themes still render visible text.
+- `LiveTheme.qml` binds the live `Commons.Color` roles and `Commons.Style.font`
+  into `bar`, `notifications`, `popups`, and `notch` token objects. Theme
+  changes rebuild tokens without restarting Island state.
+- Surface roles: compact pill, clock and HUD use `bar`; alerts use
+  `notifications`; cards and detached bubbles use `popups`. Missing
+  notification roles resolve from the base background, foreground and accent,
+  never from `popups`. Opaque black is the camera-only `notch` token.
+- Translucent theme surfaces are composited over the opaque theme background.
+  Island keeps that opaque composite for opaque, glassy and clear bar looks.
+  It does not claim Hyprland blur parity.
+- Shell font metrics scale chrome and reflow within frozen open-card bounds.
+  Theme-only changes preserve timers, HUD expiry, motion and card geometry.
+- Artwork-derived tint is validated against the current `popups` surface and
+  falls back to `accent`. It only affects the expanded media accent.
+- Chrome palette literals live only in `Theme.js` and `Theme.qml`; tests use
+  allowlisted fixture colors.
+
+## Displays, ownership and targets (`DisplayState.js`)
+
+- Each connected output has one Island window centered in display-local
+  coordinates. Screen-global center is display `x + width / 2`, including
+  non-zero origins and mixed scales.
+- At most one display owns an open card and keyboard focus. Opening elsewhere
+  closes the previous card before the new owner accepts input. Escape applies
+  only to the owner.
+- Alerts, HUDs and the detached activity bubble target one display each:
+  Hyprland focused monitor, then pointer display, then first connected.
+  Target choice is independent of card ownership and does not chase later
+  focus changes.
+- Removing a card owner clears ownership, focus and card-owned polling. Card
+  state is not migrated. Removing a transient target retargets once to another
+  display, or expires when none remain.
+- Consumed alerts are keyed at root and never replay on hotplug. New displays
+  start closed and unfocused.
+- Compact content mirrors per display. Fullscreen and maximized state are
+  evaluated per display; only real fullscreen hides that display's Island.
+- Snapshot stays an array of per-display objects. It adds `display`,
+  `presentation.surface`, compact height, `notch.bridgeRect`, `owner`,
+  `target`, and `ipcTarget` diagnostics.
+
+## Geometry (`Geom.js`, `Notch.js`, `ShellBar.js`)
 
 All geometry is in logical pixels.
 
 | Value | Size | Notes |
 |---|---|---|
-| Compact height | 32 | A taller real cutout wins |
+| Compact height | Effective top-bar thickness | Matched cutout floor wins; fallback 32 off-top or no bar data |
+| Effective bar thickness | `max(Style.bar.sizeHorizontal, notchFloor)` | `notchFloor` is calibrated notch height or logical cutout, only on top with cutout |
+| Camera cutout | 186 x 32 logical | Detected physical cutout |
 | Camera cutout | 186 on the built-in panel | Detected physical cutout |
 | Idle / media width | 334 | 186 cutout + 74 px ears, 16 px trailing inset |
 | No-cutout pill width | 220 idle/media | Capsule floor, not the notched shape |
 | Ear growth | Content-driven | Clamped to the screen margin in `Notch.js` |
-| Home card | 720 x 224 | Clamped to screen width minus 16 |
+| Home card | 720 x 224 wide; 380 narrow | Below 640 px card width the calendar stacks below and height grows 156 px; width clamped to screen minus 16 |
 | Utility card | 640 wide | 190–420 tall, measured from content; Calendar and Reminders use a fixed 344 px card height; System uses a fixed 420 px total (340 px page body + 72 px header + 8 px bottom) |
 | Timer setup | 362 x 167 | Built-in panel; screen clamped |
 | Running Timer | 372 x 92 | Built-in panel; screen clamped |
@@ -50,30 +98,40 @@ the top edge and grows downward inside that same surface.
 Cutout detection checks connector prefix and physical panel size against the
 probe's cutouts, then maps the Apple model or panel width to a camera width.
 `cameraWidth` overrides it in logical pixels. A screen without a cutout uses
-the capsule floor.
+the capsule floor. Rotated cutouts never match.
+
+`ShellBar.js` reads `shell.json` `bar.position` and `bar.background`. Only a
+top bar with a matched cutout gets a notch floor. A side or bottom bar uses
+the 32 px fallback on notchless displays. `Zone.js` clamps windows and hot
+zones to display bounds. Geometry, scale, transform or bar-thickness changes
+close only the affected open card before rebuilding compact geometry.
 
 ## Shape and layering
 
-- One black body from `Shape.js`, drawn as a filled outline.
-- Compact: flat top, upper shoulders inset, rounded lower corners. The
-  physical cutout merges into the black top.
-- Expanded: full-width rounded card. The shoulder blends out as the open
-  progress reaches 1, so the card's 24 px content padding meets the real body
-  edge. `IslandWindow.qml` passes the body's live top and bottom corner radii
-  into `Card.qml`; Home's output picker uses the same radii so its overlay
-  matches the containing card during a resize.
-- Home is full-bleed under the inert camera band. Utility pages draw their
-  header below the same band.
+- Body fill uses the current semantic surface role. `Shape.js` draws a compact
+  top-flat capsule with rounded lower corners, or a full rounded card.
+- On a matched top cutout, an opaque black camera bridge sits above the fill
+  and below content. Its width equals logical camera width; its height equals
+  physical logical cutout height, never the taller bar height. Its bottom
+  corners use `min(height / 3, 14)`. Compact, alert, HUD and card states carry
+  the bridge; a detached bubble and notchless display do not.
+- An alert on a cutout reserves the bridge band and adds a content-fit
+  notification lobe below it. Alert content never enters the bridge rect.
+- Expanded: full-width rounded card. The shoulder blends out as open progress
+  reaches 1, so the card's 24 px content padding meets the real body edge.
+  `IslandWindow.qml` passes live top and bottom corner radii into `Card.qml`;
+  Home's output picker matches the containing card during resize.
+- Home is full-bleed under the compact band. Utility pages draw their header
+  below the same band.
 - Alerts and cards replace the same body rather than stacking a second window.
 - The secondary activity bubble is a detached capsule inside the same
-  layer-shell surface, offset to the right, left or below the body with an
-  8 px gap and never overlapping it. It hides while the card is open or the
-  screen is fullscreen; activating it promotes the activity to primary.
-- Layer namespace `omarchy-island`. Fullscreen windows suppress card and
-  alerts.
-- Body and cards are opaque black. The player progress, selected Home control
-  and calendar event markers use the theme accent or media tint. There is no
-  full-card album colour wash.
+  layer-shell surface, offset right, left or below with an 8 px gap and never
+  overlapping the body. It hides while the card is open or its display is
+  fullscreen; activating it promotes the activity to primary.
+- Layer namespace `omarchy-island`. Fullscreen suppresses only its own display.
+- Chrome uses theme tokens. The player progress, selected Home control and
+  calendar markers use theme accent or validated media tint. There is no
+  full-card album color wash.
 
 ## Motion (`Motion.js`, `Hover.js`, `Intent.js`)
 
@@ -102,17 +160,20 @@ the capsule floor.
 
 ## Typography (`Fonts.js`, `Tokens.js`, `HomeView.qml`)
 
-- Omarchy's `Style.font` supplies the shell family and sizes.
+- Omarchy's `Style.font` supplies the live shell family and base size. Chrome
+  scales from base size 12 with a 0.5–2.5 clamp and reflows inside frozen card
+  bounds.
 - Home uses compact metrics: 9–11 px for badges, eyebrow and secondary lines,
   13 px for controls and body, 17 px for the track title. Calendar labels are
   9–14 px across header, week strip and event text. Media lyrics use 11–14 px
   with the active line in accent; utility tabs are 13 px.
-- Compact notch text stays at Omarchy's compact size.
-- Muted text is drawn with `Color.muted` or explicit white opacity; it is not
-  a second dark colour on black.
+- Compact notch text follows the compact band.
+- Muted and disabled text use contrast-corrected semantic tokens, never fixed
+  white opacity or a second hardcoded dark color.
 - `sansFont` switches to Omarchy's proportional sans. Off uses the shell
   monospace face.
-- Text uses the theme popup text colour or white on black.
+- Normal text reaches at least 4.5:1 against every state surface it can render
+  on. Icons, focus rings and essential boundaries reach at least 3:1.
 
 ## Spacing and controls (`Layout.js`, `Card.qml`, `HomeView.qml`, `MessagesPage.qml`, `ShelfPage.qml`)
 
@@ -121,13 +182,18 @@ the capsule floor.
   y 40, and 8 px bottom padding. Content begins at y 72. Tabs use 4 px gaps;
   labeled tabs are at least 64 px wide with 24 px horizontal padding.
 - Home: 24 px side padding. Header shortcuts sit in a 32 x 28 px action row
-  with 4 px gaps. The left column is 432 px wide: 112 x 112 player art,
-  16 px art gap, and a 304 px track stack. `MediaControls` occupies the
+  with 4 px gaps. At wide widths the left column is 432 px: 112 x 112 player
+  art, 16 px art gap, and a 304 px track stack. `MediaControls` occupies the
   track stack with 20 px left inset and 48 px reserved for the headphones
   button; the lyrics pane shares that width. Idle quick tiles are 44 px high
   in a 2 x 2 grid with 8 px gaps.
+- Below 640 px card width, `Layout.homeColumns` returns a stacked layout. The
+  main column fills the 24 px inset, the Home chip and Reminders label hide to
+  keep the header within bounds, and the 216 px calendar centers beneath a
+  12 px gap. Home height grows from 224 to 380 so both 144 px rows fit.
 - Calendar column is 216 x 144 px and is rendered by `CalendarHomePanel` at
-  the same grid origin. Its header holds month/year navigation, a 64 px left
+  the wide right grid origin or the narrow centered position. Its header holds
+  month/year navigation, a 64 px left
   block and a seven-cell week strip using the configured Monday or Sunday
   start, then a divider and 32 px event rows in a tight column with a 3 px
   tint bar. Event detail replaces the panel content in place. Three rows fit
@@ -212,13 +278,16 @@ Utility heights are measured from content and clamped to 190–420, except
 Calendar and Reminders, whose card height is fixed at 344 px (their page
 components also report `heightFor() = 344`), and System, whose total card
 height is fixed at 420 px (`SystemPage.heightFor() = 340` plus the 72 px header
-and 8 px bottom padding). Home has a fixed 224 px body height. None changes
-while that surface remains open.
+and 8 px bottom padding). Home is 224 px normally and 380 px when its stacked
+narrow layout is active. Card bounds stay frozen while a surface remains open;
+a geometry or bar-thickness change closes it before recomputing.
 
 ## Home contract
 
 ### Header
 
+- On narrow stacked Home, the Home chip and Reminders label hide to fit the
+  344 px card. Actions keep their icons and can still open each page.
 - Left: selected Home pill, plus Shelf and Messages chips when available.
   Messages carries a red badge showing unread count, capped at `9+`.
 - Right: Reminders entry when reminders are enabled (label `Reminders` or
@@ -558,9 +627,13 @@ health metrics, and camera snapshots/recording/retention.
 
 ## Colour
 
-- Body: opaque black.
-- Text: theme popup text or white.
-- Accent: theme accent, or the validated art tint where available.
-- Home selected day uses macOS-like blue; active recording uses macOS-like red.
-- Privacy dots, unread badges, edge light and alert glyphs use theme or fixed
-  semantic colours defined in their QML components.
+- Chrome color literals live only in `Theme.js` and `Theme.qml`, except the
+  black camera token, accepted artwork pixels and test fixtures.
+- Text, muted text, disabled text, borders, dividers, tracks, thumbs, hover,
+  pressed, selected, focus, scrim, shadow and modal states use semantic tokens.
+- Accent and positive states use the theme accent. Urgent, warning, recording
+  and destructive states use theme meanings with contrast correction.
+- Home selected day and today marker use the theme accent, not fixed blue.
+- Artwork tint is limited to the expanded media accent and falls back to the
+  theme accent when it fails contrast. Compact chrome never uses artwork tint.
+- Opaque black is limited to the physical camera bridge and `notch` ink.

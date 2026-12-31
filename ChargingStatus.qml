@@ -4,19 +4,22 @@ import QtQuick 6.11
 // right. Red at 20% or below, green otherwise.
 Item {
   id: row
+  property var theme: null
+  readonly property var t: theme ? theme.notifications : defaultTheme.notifications
   property string title: "Charging"
   property real level: 0
   property string percentText: ""
   readonly property real clamped: Math.max(0, Math.min(1, Number(row.level) || 0))
-  readonly property color tint: row.clamped <= 0.2 ? "#ff453a" : "#34c759"
+  readonly property color tint: row.clamped <= 0.2 ? row.t.urgent : row.t.positive
+  Theme { id: defaultTheme }
   readonly property string pct: row.percentText !== "" ? row.percentText : Math.round(row.clamped * 100) + "%"
 
   Face {
     x: 16
     anchors.verticalCenter: parent.verticalCenter
     text: row.title
-    color: "white"
-    font.pixelSize: 14
+    color: row.t.text
+    font.pixelSize: Math.round(14 * t.fontScale)
     font.weight: Font.Medium
   }
 
@@ -27,7 +30,7 @@ Item {
     anchors.verticalCenter: parent.verticalCenter
     text: row.pct
     color: row.tint
-    font.pixelSize: 14
+    font.pixelSize: Math.round(14 * t.fontScale)
     font.weight: Font.DemiBold
     font.features: ({ "tnum": 1 })
   }

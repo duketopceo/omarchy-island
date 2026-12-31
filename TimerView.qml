@@ -5,6 +5,8 @@ import "Timer.js" as TimerLogic
 // large countdown on the right. Real wall-clock state comes from Island.qml.
 Item {
   id: view
+  property var theme: null
+  readonly property var t: theme ? theme.popups : defaultTheme.popups
   property var island: null
   property real notchHeight: 32
   readonly property string phase: view.island ? String(view.island.timerState.phase || "idle") : "idle"
@@ -13,6 +15,7 @@ Item {
   readonly property real total: view.island ? Number(view.island.timerState.total) || 0 : 0
   readonly property bool hasHours: view.total >= 3600
   readonly property real topInset: view.notchHeight + 8
+  Theme { id: defaultTheme }
 
   Row {
     x: 32
@@ -20,25 +23,27 @@ Item {
     spacing: 10
     DnButton {
       width: 45; height: 45; radius: 22.5
-      fillColor: Qt.rgba(1.0, 0.624, 0.039, 0.30)
-      hoverColor: Qt.rgba(1.0, 0.624, 0.039, 0.42)
-      pressColor: Qt.rgba(1.0, 0.624, 0.039, 0.52)
+      theme: view.theme
+      fillColor: view.t.selected
+      hoverColor: view.t.hover
+      pressColor: view.t.pressed
       enabled: view.phase === "running" || view.phase === "paused"
       onClicked: if (view.island) view.island.timerToggle()
       NotchIcon {
         anchors.centerIn: parent
         width: 21; height: 21
         name: view.phase === "running" ? "pause" : "play"
-        color: "#ff9f0a"
+        color: view.t.warning
       }
     }
     DnButton {
       width: 45; height: 45; radius: 22.5
-      fillColor: Qt.rgba(1, 1, 1, 0.18)
-      hoverColor: Qt.rgba(1, 1, 1, 0.28)
-      pressColor: Qt.rgba(1, 1, 1, 0.36)
+      theme: view.theme
+      fillColor: view.t.hover
+      hoverColor: view.t.selected
+      pressColor: view.t.pressed
       onClicked: if (view.island) view.island.timerStop()
-      NotchIcon { anchors.centerIn: parent; width: 19; height: 19; name: "close"; color: Qt.rgba(1, 1, 1, 0.85) }
+      NotchIcon { anchors.centerIn: parent; width: 19; height: 19; name: "close"; color: view.t.text; theme: view.theme }
     }
   }
 
@@ -49,15 +54,15 @@ Item {
     spacing: 8
     Face {
       text: "Timer"
-      color: "#ff9f0a"
-      font.pixelSize: 14
+      color: view.t.warning
+      font.pixelSize: Math.round(14 * t.fontScale)
       font.weight: Font.Medium
       anchors.baseline: clockText.baseline
     }
     Face {
       id: clockText
       text: TimerLogic.clock(view.remaining)
-      color: "#ff9f0a"
+      color: view.t.warning
       font.pixelSize: view.hasHours ? 26 : 36
       font.weight: Font.Light
       font.features: ({ "tnum": 1 })
